@@ -48,9 +48,9 @@
     <div class="adjustment-title">
       <span class="adjustment-icon"><mat-icon>account_balance</mat-icon></span>
       <div>
-        <span class="eyebrow">Reporte CHIP</span>
-        <h2>Distribución corriente y no corriente</h2>
-        <p>Al modificar un valor, su diferencia se compensa automáticamente en el otro.</p>
+        <span class="eyebrow">{{ esChip ? 'Reporte CHIP' : 'Ajuste de cuenta' }}</span>
+        <h2>{{ esChip ? 'Editar cuenta CHIP' : 'Distribución corriente y no corriente' }}</h2>
+        <p>{{ esChip ? 'Elige por cuenta si deseas guardar una edición manual o recalcular.' : 'Al modificar un valor, su diferencia se compensa automáticamente en el otro.' }}</p>
       </div>
     </div>
     <button type="button" class="close-dialog" (click)="onCancel()" aria-label="Cerrar"><mat-icon>close</mat-icon></button>
@@ -58,7 +58,7 @@
 
   <div class="adjustment-notice">
     <mat-icon>info</mat-icon>
-    <span>El total clasificado se conserva y la diferencia se sumará o restará automáticamente en las cuentas padre.</span>
+    <span>{{ esChip ? 'No recalcular encendido: guarda solo lo escrito en CHIP. Apagado: recalcula saldos y actualiza la base y los padres.' : 'El total clasificado se conserva y la diferencia se sumará o restará automáticamente en las cuentas padre.' }}</span>
   </div>
 
   <div class="adjustment-list">
@@ -68,10 +68,22 @@
         <div class="account-name">{{ item.nombre }}</div>
         <div class="balance-summary"><small>Total clasificado</small><strong>{{ totalesDistribucion[i] | number:'1.2-2' }}</strong></div>
       </div>
-      <p *ngIf="nuevosSaldos[i] < 0">El saldo se distribuye con signo negativo. Usa las flechas para intercambiar corriente y no corriente conservando ese signo y el total.</p>
+      <div class="chip-mode" *ngIf="esChip">
+        <mat-slide-toggle [(ngModel)]="noRecalcular[i]" (change)="cambiarModoChip(i)">No recalcular</mat-slide-toggle>
+        <p *ngIf="noRecalcular[i]">Encendido: todos los campos son independientes. Se guardará lo escrito solo en CHIP, sin compensar corriente y no corriente ni actualizar cuentas padre. Los próximos recálculos usarán la base anterior a esta edición manual.</p>
+        <p *ngIf="!noRecalcular[i]">Apagado: saldo anterior, débito y crédito calculan el nuevo saldo; su diferencia se aplica al mayor importe distribuido. Corriente y no corriente se compensan y se actualizan las cuentas padre. Las ediciones manuales de otras cuentas no entran en este cálculo.</p>
+        <p>Si desactivas No recalcular después de una edición manual, se recuperan los valores de la base de esta cuenta. Luego ingresa los cambios que sí quieres recalcular.</p>
+        <details><summary>Ver base usada para los recálculos</summary><p>Saldo anterior: {{ basesChip[i].saldoAnterior | number:'1.2-2' }} · Débito: {{ basesChip[i].debito | number:'1.2-2' }} · Crédito: {{ basesChip[i].credito | number:'1.2-2' }} · Nuevo saldo: {{ basesChip[i].nuevoSaldo | number:'1.2-2' }}</p></details>
+      </div>
+      <p *ngIf="nuevosSaldos[i] < 0 && (!esChip || !noRecalcular[i])">El saldo se distribuye con signo negativo. Usa las flechas para intercambiar corriente y no corriente conservando ese signo y el total.</p>
       <div class="previous-balance-row">
         <label class="previous-balance-input"><span>Saldo anterior</span><div class="money-input"><span>$</span><input type="number" step="any" (paste)="pegarImporte($event, i, 'saldoAnterior')" [(ngModel)]="saldosAnteriores[i]" (ngModelChange)="actualizarSaldoAnterior(i)" /></div></label>
-        <div class="calculated-balance"><div><small>Nuevo saldo calculado</small><span>Débito y crédito se conservan</span></div><strong>{{ nuevosSaldos[i] | number:'1.2-2' }}</strong></div>
+        <label class="previous-balance-input" *ngIf="esChip"><span>{{ noRecalcular[i] ? 'Nuevo saldo (manual)' : 'Nuevo saldo calculado' }}</span><div class="money-input"><span>$</span><input type="number" step="any" [disabled]="!noRecalcular[i]" (paste)="pegarImporte($event, i, 'nuevoSaldo')" [(ngModel)]="nuevosSaldos[i]" (ngModelChange)="totalesDistribucion[i] = nuevosSaldos[i]" /></div></label>
+        <div class="calculated-balance" *ngIf="!esChip"><div><small>Nuevo saldo calculado</small><span>Débito y crédito se conservan</span></div><strong>{{ nuevosSaldos[i] | number:'1.2-2' }}</strong></div>
+      </div>
+      <div class="chip-movements" *ngIf="esChip">
+        <label class="previous-balance-input"><span>Débito</span><div class="money-input"><span>$</span><input type="number" step="any" (paste)="pegarImporte($event, i, 'debito')" [(ngModel)]="debitos[i]" (ngModelChange)="actualizarMovimientos(i)" /></div></label>
+        <label class="previous-balance-input"><span>Crédito</span><div class="money-input"><span>$</span><input type="number" step="any" (paste)="pegarImporte($event, i, 'credito')" [(ngModel)]="creditos[i]" (ngModelChange)="actualizarMovimientos(i)" /></div></label>
       </div>
       <div class="distribution-fields">
         <label><span>Valor corriente</span><div class="money-input"><span>$</span><input type="number" step="any" (paste)="pegarImporte($event, i, 'corriente')" [(ngModel)]="valoresCorrientes[i]" (ngModelChange)="actualizarDesdeCorriente(i)" /></div></label>
@@ -85,7 +97,7 @@
   <div class="adjustment-error" *ngIf="errorAjuste"><mat-icon>error_outline</mat-icon>{{ errorAjuste }}</div>
   <footer class="adjustment-footer">
     <span>{{ data.data.length }} {{ data.data.length === 1 ? 'cuenta seleccionada' : 'cuentas seleccionadas' }}</span>
-    <div><button type="button" class="cancel-action" (click)="onCancel()">Cancelar</button><button type="button" class="save-action" (click)="guardarAjustes()"><mat-icon>save</mat-icon>Guardar y recalcular</button></div>
+    <div><button type="button" class="cancel-action" (click)="onCancel()">Cancelar</button><button type="button" class="save-action" (click)="guardarAjustes()"><mat-icon>save</mat-icon>{{ esChip ? 'Guardar ajustes CHIP' : 'Guardar y recalcular' }}</button></div>
   </footer>
 </section>
 <div

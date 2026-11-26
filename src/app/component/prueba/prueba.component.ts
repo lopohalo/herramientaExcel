@@ -191,6 +191,7 @@ export class PruebaComponent implements OnInit {
   reporteActivo: 'balance' | 'chip' | 'resultados' | 'situacion' | 'original' | '' = '';
   tablaInicialGuardada: any[] = [];
   reporteChipGuardado: any[] = [];
+  ajustesManualesChip: { [codigo: string]: { [campo: string]: number } } = {};
   reportesIndependientes: { [tipo: string]: any[] } = {};
   reporteEnRecalculo: string = '';
   datosReporteActual: any[] = [];
@@ -26352,6 +26353,7 @@ export class PruebaComponent implements OnInit {
       );
       this.displayedColumns = [...this.columnasReporteDisponibles];
       this.tablaInicialGuardada = [];
+      this.ajustesManualesChip = {};
       this.reporteChipGuardado = [];
       this.datosReporteActual = [];
       localStorage.removeItem('reporteChipModificado');
@@ -27808,7 +27810,11 @@ export class PruebaComponent implements OnInit {
       this.asegurarTablaInicial();
       this.tablaInicialGuardada = normalizarFuenteBalance(this.tablaInicialGuardada);
       const fuente = new Map(this.tablaInicialGuardada.map(fila => [fila.codigo, fila]));
-      normalizada = base.map((fila: any) => ({ ...fila, ...(fuente.get(String(fila.codigo).trim()) || {}) }));
+      normalizada = base.map((fila: any) => {
+        const codigo = String(fila.codigo).trim();
+        const manual = this.ajustesManualesChip?.[codigo];
+        return { ...fila, ...(fuente.get(codigo) || {}), ...(manual || {}), chipNoRecalcular: !!manual };
+      });
     } else return;
     this.datosReporteActual = normalizada;
     this.datosTabla = filtrada ? normalizada.filter(fila => visibles.has(fila.codigo)) : normalizada;
@@ -29447,6 +29453,7 @@ export class PruebaComponent implements OnInit {
         vista: this.datosTabla,
         reporte: this.reporteActivo || 'original',
         columnas: this.preferenciasColumnas,
+        ajustesManualesChip: this.ajustesManualesChip || {},
         titulo: this.titulo,
       }));
       this.estadoGuardado = 'Progreso guardado en este equipo';
@@ -29462,6 +29469,13 @@ export class PruebaComponent implements OnInit {
       if (!Array.isArray(fuente) || !fuente.length) return;
       this.tablaInicialGuardada = normalizarFuenteBalance(fuente);
       this.preferenciasColumnas = guardado?.columnas || {};
+      const camposChip = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
+      this.ajustesManualesChip = {};
+      Object.entries(guardado?.ajustesManualesChip || {}).forEach(([codigo, valores]: [string, any]) => {
+        if (this.tablaInicialGuardada.some(f => f.codigo === codigo) && camposChip.every(c => typeof valores?.[c] === 'number' && Number.isFinite(valores[c]))) {
+          this.ajustesManualesChip[codigo] = Object.fromEntries(camposChip.map(c => [c, valores[c]]));
+        }
+      });
       this.titulo = guardado?.titulo || this.titulo;
       this.datosTabla = Array.isArray(guardado?.vista) && guardado.vista.length
         ? guardado.vista : this.clonarDatos(this.tablaInicialGuardada);
@@ -29497,6 +29511,7 @@ export class PruebaComponent implements OnInit {
     this.datosReporteActual = [];
     this.tablaInicialGuardada = [];
     this.reporteChipGuardado = [];
+    this.ajustesManualesChip = {};
     this.reportesIndependientes = {};
     this.preferenciasColumnas = {};
     this.revisionSaldosCiclo = [];
@@ -29623,6 +29638,7 @@ export class PruebaComponent implements OnInit {
     if (!row) return false;
     const codigo = String(row.codigo || '').trim();
     const clase = codigo.split('.')[0];
+    if (this.reporteActivo === 'chip') return /^[1-9](?:\.\d+)*$/.test(codigo);
     const esCuentaEstadoSituacion =
       this.reporteActivo !== 'situacion' ||
       String(row.seccion || '').startsWith('Activo') ||
@@ -29707,6 +29723,8 @@ export class PruebaComponent implements OnInit {
       const diferenciaSaldoAnterior =
         this.valorNumerico(ajuste.saldoAnterior) -
         this.valorNumerico(cuenta.saldoAnterior);
+      const diferenciaDebito = this.valorNumerico(ajuste.debito ?? cuenta.debito) - this.valorNumerico(cuenta.debito);
+      const diferenciaCredito = this.valorNumerico(ajuste.credito ?? cuenta.credito) - this.valorNumerico(cuenta.credito);
       const diferenciaNuevoSaldo =
         this.valorNumerico(ajuste.nuevoSaldo) -
         this.valorNumerico(cuenta.nuevoSaldo);
@@ -29715,6 +29733,13 @@ export class PruebaComponent implements OnInit {
       cuenta.tipoDeCuenta = this.valorNumerico(ajuste.tipoDeCuenta);
       cuenta.compartidoTipo = this.valorNumerico(ajuste.compartidoTipo);
       cuenta.clasificacionPendiente = false;
+      cuenta.debito = this.valorNumerico(ajuste.debito ?? cuenta.debito);
+      cuenta.credito = this.valorNumerico(ajuste.credito ?? cuenta.credito);
+      if (ajuste.saldoRecalculadoChip) {
+        cuenta.saldoRecalculadoChip = true;
+        cuenta.tipoSaldoAnterior = ajuste.tipoSaldoAnterior;
+        cuenta.tipoSaldoNuevo = ajuste.tipoSaldoNuevo;
+      }
 
       const codigoCuenta = String(cuenta.codigo || '').trim();
       this.datosTabla.forEach((padre: any) => {
@@ -29724,6 +29749,8 @@ export class PruebaComponent implements OnInit {
           codigoCuenta.startsWith(`${codigoPadre}.`) &&
           !codigoPadre.startsWith('TOTAL')
         ) {
+          padre.debito = this.redondearImporte(this.valorNumerico(padre.debito) + diferenciaDebito);
+          padre.credito = this.redondearImporte(this.valorNumerico(padre.credito) + diferenciaCredito);
           padre.tipoDeCuenta =
             this.redondearImporte(this.valorNumerico(padre.tipoDeCuenta) + diferenciaCorriente);
           padre.compartidoTipo =
@@ -29758,6 +29785,43 @@ export class PruebaComponent implements OnInit {
     }
   }
 
+  aplicarEdicionChip(resultados: any[]): void {
+    if (this.reporteActivo !== 'chip') throw new Error('Esta modalidad solo está disponible en el reporte CHIP.');
+    this.asegurarTablaInicial();
+    const fuente = normalizarFuenteBalance(this.tablaInicialGuardada);
+    const campos = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
+    const calculados: any[] = [];
+    const manuales = { ...this.ajustesManualesChip };
+    resultados.forEach(ajuste => {
+      const codigo = String(ajuste.codigo).trim();
+      const base = fuente.find(f => f.codigo === codigo);
+      if (!base || !campos.every(c => typeof ajuste[c] === 'number' && Number.isFinite(ajuste[c]))) throw new Error(`Revisa los importes de ${codigo}.`);
+      if (ajuste.chipNoRecalcular === true) {
+        manuales[codigo] = Object.fromEntries(campos.map(c => [c, ajuste[c]]));
+      } else {
+        const deudora = ['1', '5', '6', '7', '8'].includes(codigo.split('.')[0]);
+        const nuevoSaldo = this.redondearImporte(ajuste.saldoAnterior + (deudora ? 1 : -1) * (ajuste.debito - ajuste.credito));
+        if (Math.abs(this.redondearImporte(ajuste.tipoDeCuenta + ajuste.compartidoTipo) - nuevoSaldo) > .005) throw new Error(`${codigo}: corriente y no corriente deben coincidir con el nuevo saldo para recalcular.`);
+        const natural = deudora ? 'DB' : 'CR', contraria = deudora ? 'CR' : 'DB';
+        calculados.push({ ...base, ...Object.fromEntries(campos.map(c => [c, ajuste[c]])), nuevoSaldo,
+          tipoSaldoAnterior: ajuste.saldoAnterior < 0 ? contraria : natural,
+          tipoSaldoNuevo: nuevoSaldo < 0 ? contraria : natural, saldoRecalculadoChip: true });
+        delete manuales[codigo];
+      }
+    });
+    if (calculados.some(a => calculados.some(b => a !== b && String(b.codigo).startsWith(`${a.codigo}.`)))) {
+      throw new Error('Para recalcular, selecciona una cuenta padre o sus auxiliares, no ambos al mismo tiempo. Las ediciones sin recalcular sí pueden combinarse.');
+    }
+    if (calculados.length) {
+      this.datosTabla = this.clonarDatos(fuente);
+      this.aplicarAjustesDirectosAlReporte(calculados);
+      this.guardarFuenteOriginal(this.datosTabla);
+    }
+    this.ajustesManualesChip = manuales;
+    this.limpiarSeleccionTabla();
+    this.generarReporteChip();
+  }
+
   openDialogAjusteReporte() {
     // Renovar las referencias seleccionadas después de reparar una vista antigua.
     const seleccion = this.seleccionadosNewTable;
@@ -29772,7 +29836,9 @@ export class PruebaComponent implements OnInit {
       maxHeight: '88vh',
       data: {
         tipo: 'ajustarCorrienteNoCorriente',
-        data: this.seleccionadosNewTable,
+        reporte: this.reporteActivo,
+        basesChip: this.reporteActivo === 'chip' ? this.clonarDatos(this.tablaInicialGuardada) : [],
+        data: this.clonarDatos(this.seleccionadosNewTable),
       },
     });
 
@@ -29783,6 +29849,11 @@ export class PruebaComponent implements OnInit {
       }
 
       const tipoReporte = this.reporteActivo || 'original';
+      if (tipoReporte === 'chip') {
+        try { this.aplicarEdicionChip(result); }
+        catch (error) { Swal.fire('No se guardaron los ajustes CHIP', error instanceof Error ? error.message : 'Revisa los importes.', 'error'); }
+        return;
+      }
       if (tipoReporte === 'original') {
         this.datosTabla = this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla;
         this.aplicarAjustesDirectosAlReporte(result);
@@ -29817,9 +29888,7 @@ export class PruebaComponent implements OnInit {
         return;
       }
       // La vista activa se vuelve a construir desde la fuente ya actualizada.
-      if (tipoReporte === 'chip') {
-        this.generarReporteChip();
-      } else if (tipoReporte === 'balance') {
+      if (tipoReporte === 'balance') {
         this.generarReporteGeneral();
       } else if (tipoReporte === 'situacion') {
         this.generarEstadoSituacionFinanciera();

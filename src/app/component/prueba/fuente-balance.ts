@@ -27,7 +27,7 @@ export function normalizarFuenteBalance(filas: any[]): any[] {
   const campos = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
   // El auxiliar de resultado generado por el flujo antiguo no es un registro de cierre.
   const resultado = cuentas.get('3.1.10');
-  const resultadoSinCierre = resultado && definido(resultado.nuevoSaldo) && numero(resultado.nuevoSaldo) === 0 &&
+  const resultadoSinCierre = resultado && !resultado.saldoRecalculadoChip && definido(resultado.nuevoSaldo) && numero(resultado.nuevoSaldo) === 0 &&
     ['saldoAnterior', 'debito', 'credito'].every(campo => numero(resultado[campo]) === 0);
   Array.from(cuentas.keys()).sort((a, b) => b.split('.').length - a.split('.').length).forEach(codigo => {
     const cuenta = cuentas.get(codigo), descendientes = (hijos.get(codigo) || []).map(hijo => cuentas.get(hijo));
@@ -43,7 +43,7 @@ export function normalizarFuenteBalance(filas: any[]): any[] {
       cuenta.saldoAnterior = Math.abs(numero(cuenta.saldoAnterior)) * (cuenta.tipoSaldoAnterior === marcaNatural ? 1 : -1);
       cuenta.nuevoSaldo = redondear(cuenta.saldoAnterior + (deudora ? 1 : -1) * (numero(cuenta.debito) - numero(cuenta.credito)));
     } else {
-      const esPadreVacio = descendientes.length && numero(cuenta.nuevoSaldo) === 0 &&
+      const esPadreVacio = !cuenta.saldoRecalculadoChip && descendientes.length && numero(cuenta.nuevoSaldo) === 0 &&
         ['saldoAnterior', 'debito', 'credito'].every(c => numero(cuenta[c]) === 0);
       for (const campo of ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo']) {
         cuenta[campo] = !definido(cuenta[campo]) || esPadreVacio ? suma(campo) : numero(cuenta[campo]);

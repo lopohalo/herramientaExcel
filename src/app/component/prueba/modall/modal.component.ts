@@ -34,6 +34,11 @@ export class ModalTablaComponent implements OnInit {
   nuevosSaldosOriginales: number[] = [];
   totalesDistribucion: number[] = [];
   errorAjuste = '';
+  esChip = false;
+  noRecalcular: boolean[] = [];
+  debitos: number[] = [];
+  creditos: number[] = [];
+  basesChip: any[] = [];
   constructor(
     @Inject(MAT_DIALOG_DATA)
     public data: any,
@@ -44,6 +49,11 @@ export class ModalTablaComponent implements OnInit {
   ngOnInit(): void {
     if (this.data && this.data.tipo === 'ajustarCorrienteNoCorriente') {
       this.mostrarAjusteCorrienteNoCorriente = true;
+      this.esChip = this.data.reporte === 'chip';
+      this.noRecalcular = this.data.data.map((item: any) => this.esChip && item.chipNoRecalcular === true);
+      this.debitos = this.data.data.map((item: any) => Number(item.debito) || 0);
+      this.creditos = this.data.data.map((item: any) => Number(item.credito) || 0);
+      this.basesChip = this.data.data.map((item: any) => ({ ...((this.data.basesChip || []).find((base: any) => base.codigo === item.codigo) || item) }));
       this.valoresCorrientes = this.data.data.map(
         (item: any) => Number(item.tipoDeCuenta) || 0
       );
@@ -84,7 +94,7 @@ export class ModalTablaComponent implements OnInit {
     this.dialogRef1.close(obj);
   }
 
-  pegarImporte(evento: ClipboardEvent, indice: number, campo: 'corriente' | 'noCorriente' | 'saldoAnterior'): void {
+  pegarImporte(evento: ClipboardEvent, indice: number, campo: 'corriente' | 'noCorriente' | 'saldoAnterior' | 'debito' | 'credito' | 'nuevoSaldo'): void {
     evento.preventDefault();
     const valor = interpretarImportePegado(evento.clipboardData?.getData('text/plain') || '');
     if (valor === null) {
@@ -98,6 +108,12 @@ export class ModalTablaComponent implements OnInit {
     } else if (campo === 'noCorriente') {
       this.valoresNoCorrientes[indice] = valor;
       this.actualizarDesdeNoCorriente(indice);
+    } else if (campo === 'debito' || campo === 'credito') {
+      (campo === 'debito' ? this.debitos : this.creditos)[indice] = valor;
+      this.actualizarMovimientos(indice);
+    } else if (campo === 'nuevoSaldo') {
+      this.nuevosSaldos[indice] = valor;
+      this.totalesDistribucion[indice] = valor;
     } else {
       this.saldosAnteriores[indice] = valor;
       this.actualizarSaldoAnterior(indice);
@@ -123,18 +139,21 @@ export class ModalTablaComponent implements OnInit {
   }
 
   actualizarDesdeCorriente(index: number): void {
+    if (this.esChip && this.noRecalcular[index]) return;
     this.valoresNoCorrientes[index] =
       this.totalesDistribucion[index] -
       (Number(this.valoresCorrientes[index]) || 0);
   }
 
   actualizarDesdeNoCorriente(index: number): void {
+    if (this.esChip && this.noRecalcular[index]) return;
     this.valoresCorrientes[index] =
       this.totalesDistribucion[index] -
       (Number(this.valoresNoCorrientes[index]) || 0);
   }
 
   actualizarSaldoAnterior(index: number): void {
+    if (this.esChip) { this.actualizarMovimientos(index); return; }
     const saldoAnterior = Number(this.saldosAnteriores[index]) || 0;
     const diferencia = saldoAnterior - this.saldosAnterioresOriginales[index];
     const nuevoSaldo = Math.round((this.nuevosSaldosOriginales[index] + diferencia) * 100) / 100;
@@ -155,9 +174,54 @@ export class ModalTablaComponent implements OnInit {
     this.errorAjuste = '';
   }
 
+  cambiarModoChip(index: number): void {
+    if (!this.esChip || this.noRecalcular[index]) return;
+    const base = this.basesChip[index];
+    this.saldosAnteriores[index] = Number(base.saldoAnterior) || 0;
+    this.debitos[index] = Number(base.debito) || 0;
+    this.creditos[index] = Number(base.credito) || 0;
+    this.valoresCorrientes[index] = Number(base.tipoDeCuenta) || 0;
+    this.valoresNoCorrientes[index] = Number(base.compartidoTipo) || 0;
+    this.nuevosSaldos[index] = Number(base.nuevoSaldo) || 0;
+    this.totalesDistribucion[index] = this.nuevosSaldos[index];
+    this.errorAjuste = '';
+  }
+
+  actualizarMovimientos(index: number): void {
+    if (!this.esChip || this.noRecalcular[index]) return;
+    const deudora = ['1', '5', '6', '7', '8'].includes(String(this.data.data[index].codigo).split('.')[0]);
+    const nuevoSaldo = Math.round(((Number(this.saldosAnteriores[index]) || 0) + (deudora ? 1 : -1) *
+      ((Number(this.debitos[index]) || 0) - (Number(this.creditos[index]) || 0))) * 100) / 100;
+    const cambio = nuevoSaldo - this.totalesDistribucion[index];
+    const corriente = Number(this.valoresCorrientes[index]) || 0;
+    const noCorriente = Number(this.valoresNoCorrientes[index]) || 0;
+    if (Math.abs(corriente) > Math.abs(noCorriente)) {
+      this.valoresCorrientes[index] = Math.round((corriente + cambio) * 100) / 100;
+      this.valoresNoCorrientes[index] = Math.round((nuevoSaldo - this.valoresCorrientes[index]) * 100) / 100;
+    } else {
+      this.valoresNoCorrientes[index] = Math.round((noCorriente + cambio) * 100) / 100;
+      this.valoresCorrientes[index] = Math.round((nuevoSaldo - this.valoresNoCorrientes[index]) * 100) / 100;
+    }
+    this.nuevosSaldos[index] = nuevoSaldo;
+    this.totalesDistribucion[index] = nuevoSaldo;
+  }
+
   guardarAjustes(): void {
+    if (this.esChip) {
+      const importes = [this.saldosAnteriores, this.debitos, this.creditos, this.nuevosSaldos, this.valoresCorrientes, this.valoresNoCorrientes];
+      if (importes.some(valores => valores.some(v => v === null || v === undefined || !Number.isFinite(Number(v))))) {
+        this.errorAjuste = 'Completa todos los importes con números válidos. Usa 0 cuando corresponda.';
+        return;
+      }
+      const recalculadas = this.data.data.filter((_item: any, i: number) => !this.noRecalcular[i]);
+      if (recalculadas.some((a: any) => recalculadas.some((b: any) => a !== b && String(b.codigo).startsWith(`${a.codigo}.`)))) {
+        this.errorAjuste = 'Para recalcular, selecciona una cuenta padre o sus auxiliares, no ambos. Con No recalcular sí puedes editar ambos.';
+        return;
+      }
+    }
     const resultado = this.data.data.map((item: any, index: number) => ({
       ...item,
+      ...(this.esChip ? { debito: Number(this.debitos[index]), credito: Number(this.creditos[index]), chipNoRecalcular: this.noRecalcular[index] } : {}),
       saldoAnterior: Number(this.saldosAnteriores[index]) || 0,
       nuevoSaldo: Number(this.nuevosSaldos[index]) || 0,
       tipoDeCuenta: Number(this.valoresCorrientes[index]) || 0,

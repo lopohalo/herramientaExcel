@@ -14,3 +14,8 @@
 .calculated-balance { display:flex; align-items:center; justify-content:space-between; gap:18px; min-height:54px; padding:9px 13px; color:#176540; background:#e7f7ee; border:1px solid #ccebd9; border-radius:9px }.calculated-balance>div { min-width:0 }.calculated-balance small { display:block; color:#5d8170; font-size:9px; font-weight:750; letter-spacing:.05em; text-transform:uppercase }.calculated-balance span { display:block; margin-top:3px; color:#648174; font-size:9px; white-space:nowrap }.calculated-balance strong { flex:0 0 auto; color:#176540; font-size:14px; font-variant-numeric:tabular-nums; white-space:nowrap }
 @media(max-width:700px) { .classification-selects { grid-template-columns:1fr }.adjustment-header p { display:none }.adjustment-header h2 { font-size:16px }.distribution-fields { grid-template-columns:1fr 28px 1fr }.distribution-total { grid-column:1 / -1 }.account-summary { grid-template-columns:auto 1fr }.balance-summary { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; text-align:left }.adjustment-footer { align-items:stretch; flex-direction:column }.adjustment-footer>div { display:grid; grid-template-columns:1fr 1fr } }
 @media(max-width:700px) { .previous-balance-row { grid-template-columns:1fr }.calculated-balance { min-height:48px } }
+
+.chip-mode { margin-top:12px; padding:12px; color:#40556a; background:#f1f6fa; border:1px solid #d8e3ed; border-radius:8px; font-size:12px; line-height:1.6; }
+.chip-mode p { margin:9px 0 0; }
+.chip-movements { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding-top:11px; }
+@media(max-width:700px) { .chip-movements { grid-template-columns:1fr; } }
