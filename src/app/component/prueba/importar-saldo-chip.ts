@@ -3,7 +3,7 @@ import { interpretarImportePegado } from './modall/importe-pegado';
 export interface SaldoAnteriorChipImportado { codigo: string; nombre: string; saldoFinal: number; }
 export interface RevisionSaldoAnteriorChip {
   codigo: string; nombre: string; anterior: number; reemplazo: number;
-  diferencia: number; nuevoAnterior: number; nuevoCalculado: number; revisar: boolean; motivo: string; propagada?: boolean;
+  diferencia: number; nuevoAnterior: number; nuevoCalculado: number; revisar: boolean; motivo: string; propagada?: boolean; padre?: boolean;
 }
 const redondear = (n: number) => Math.round((n + Math.sign(n) * Number.EPSILON) * 100) / 100;
 const encabezado = (v: any) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
@@ -50,15 +50,17 @@ export function prepararAjusteSaldoAnteriorChip(registros: SaldoAnteriorChipImpo
   const revision: RevisionSaldoAnteriorChip[] = [];
   registros.forEach(registro => {
     const actual = originales.get(registro.codigo);
+    const esPadre = !registro.codigo.includes('.') || vista.some(f => String(f.codigo).trim().startsWith(`${registro.codigo}.`)) ||
+      registros.some(f => f.codigo.startsWith(`${registro.codigo}.`));
     if (!actual) {
       revision.push({ codigo: registro.codigo, nombre: registro.nombre, anterior: 0, reemplazo: registro.saldoFinal,
-        diferencia: 0, nuevoAnterior: 0, nuevoCalculado: 0, revisar: false, motivo: 'No existe en el reporte CHIP actual; no se reemplaza' });
+        diferencia: 0, nuevoAnterior: 0, nuevoCalculado: 0, revisar: false, padre: esPadre, motivo: esPadre ? 'Cuenta padre: se recalcula desde las cuentas hijas del CHIP' : 'No existe en el reporte CHIP actual; no se reemplaza' });
       return;
     }
-    if (!registro.codigo.includes('.') || vista.some(f => String(f.codigo).trim().startsWith(`${registro.codigo}.`))) {
+    if (esPadre) {
       revision.push({ codigo: registro.codigo, nombre: actual.nombre || registro.nombre, anterior: Number(actual.saldoAnterior || 0),
         reemplazo: registro.saldoFinal, diferencia: 0, nuevoAnterior: Number(actual.nuevoSaldo || 0), nuevoCalculado: Number(actual.nuevoSaldo || 0),
-        revisar: false, motivo: 'Cuenta padre: se recalcula desde las cuentas hijas del CHIP' });
+        revisar: false, padre: true, motivo: 'Cuenta padre: se recalcula desde las cuentas hijas del CHIP' });
       return;
     }
     if (!campos.every(c => Number.isFinite(Number(actual[c] ?? 0)))) throw new Error(`${registro.codigo}: revisa los valores actuales del CHIP.`);
@@ -101,8 +103,7 @@ export function prepararAjusteSaldoAnteriorChip(registros: SaldoAnteriorChipImpo
     const diferencia = redondear(actualizado.saldoAnterior - Number(padre.saldoAnterior || 0));
     revision.push({ codigo, nombre: padre.nombre || codigo, anterior: Number(padre.saldoAnterior || 0), reemplazo: actualizado.saldoAnterior,
       diferencia, nuevoAnterior: Number(padre.nuevoSaldo || 0), nuevoCalculado: actualizado.nuevoSaldo,
-      revisar: Math.abs(diferencia) > 1000 || Math.abs(redondear(actualizado.nuevoSaldo - Number(padre.nuevoSaldo || 0))) > 1000,
-      motivo: '', propagada: true });
+      revisar: false, motivo: '', propagada: true });
   });
   return { revision, ajustes: Array.from(nuevas.values()), propagadas };
 }

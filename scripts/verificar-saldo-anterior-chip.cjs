@@ -22,7 +22,8 @@ for (const [delta, alerta] of [[1000, false], [-1000, false], [1000.01, true], [
   assert.equal(prepararAjusteSaldoAnteriorChip([registro('1.1', 1000 + delta)], [fila('1.1', 1000)]).revision[0].revisar, alerta, `Umbral absoluto estricto ${delta}`);
 }
 const padreAcumulado = prepararAjusteSaldoAnteriorChip([registro('1.1.05', 1000), registro('1.2', 1200)], simple);
-assert(padreAcumulado.revision.find(f => f.codigo === '1').revisar, 'Advertir también si varias diferencias pequeñas superan 1000 en el padre');
+assert.equal(padreAcumulado.revision.find(f => f.codigo === '1').revisar, false, 'El padre no genera alerta aunque acumule más de 1000');
+assert(padreAcumulado.revision.filter(f => !f.motivo && !f.propagada).every(f => !f.revisar), 'Dos diferencias hijas menores a 1000 no requieren revisión por la suma del padre');
 const cr = prepararAjusteSaldoAnteriorChip([registro('1.2.80', -12220888)], [fila('1.2.80', -12220887)]).ajustes[0];
 assert.equal(cr.nuevoSaldo, -12220888); assert.equal(cr.compartidoTipo, -12220888);
 assert.equal(prepararAjusteSaldoAnteriorChip([registro('9.9', 1)], simple).revision[0].motivo.includes('No existe'), true);
@@ -32,13 +33,23 @@ const almacen = new Map(); let exportado, modo = 'cancelar', revisiones = 0;
 const entorno = { ...funciones, XLSX, TextDecoder, Subject: require('rxjs').Subject, console: { log() {} },
   XLSXStyle: { ...XLSX, writeFile: libro => exportado = libro },
   localStorage: { get length() { return almacen.size; }, key: i => [...almacen.keys()][i], getItem: k => almacen.get(k) || null, setItem: (k, v) => almacen.set(k, v), removeItem: k => almacen.delete(k) },
-  Swal: { showValidationMessage() {}, fire: async opciones => {
+  Swal: { showValidationMessage() {}, fire: async (opciones, detalle) => {
+    if (typeof opciones === 'string' && opciones.startsWith('No se ajustó')) throw new Error(detalle);
     if (!opciones.preConfirm) return { isConfirmed: true };
     assert(opciones.html.includes('Saldo anterior propuesto'));
+    const cuerpo = opciones.html.match(/<tbody>([\s\S]*?)<\/tbody>/)[1];
+    assert(!cuerpo.includes('padre recalculado'), 'No incluir padres derivados en la tabla de revisión');
+    const codigos = Array.from(cuerpo.matchAll(/<td>([1-9](?:\.\d+)*) /g), m => m[1]);
+    for (const codigo of codigos) assert(!entorno.reporteParaValidar.some(f => String(f.codigo).startsWith(codigo + '.')), `Solo hijas en revisión: ${codigo}`);
+    assert(!opciones.html.includes('Cuentas padre o sin coincidencia'));
+    assert.equal(Number(opciones.html.match(/<strong>(\d+) cuentas hijas requieren revisión/)[1]), entorno.alertasEsperadas);
     if (modo === 'cancelar') return { isConfirmed: false };
     const casilla = { checked: false }; entorno.document = { getElementById: () => casilla };
-    assert.equal(opciones.preConfirm(), false, 'Exigir confirmación de las diferencias grandes');
-    casilla.checked = true; assert.equal(opciones.preConfirm(), true);
+    if (entorno.alertasEsperadas > 0) {
+      assert.equal(opciones.preConfirm(), false, 'Exigir confirmación únicamente por diferencias grandes en hijas');
+      casilla.checked = true;
+    }
+    assert.equal(opciones.preConfirm(), true);
     revisiones++; return { isConfirmed: true };
   } },
 };
@@ -66,6 +77,8 @@ vm.runInNewContext(ts.transpile(`class Completo {${miembros}};globalThis.Complet
   c.generarReporteChip();
   const fuenteAntes = JSON.stringify(c.tablaInicialGuardada), manualAntes = JSON.stringify(c.ajustesManualesChip);
   const proyeccion = prepararAjusteSaldoAnteriorChip(registros, c.datosReporteActual);
+  entorno.reporteParaValidar = c.datosReporteActual;
+  entorno.alertasEsperadas = proyeccion.revision.filter(f => !f.motivo && !f.propagada && f.revisar).length;
   assert(proyeccion.revision.filter(r => !r.motivo).length > 100);
   const evento = { target: { files: [{ name: path.basename(process.argv[2]), arrayBuffer: async () => Uint8Array.from(bytes).buffer }], value: 'archivo' } };
   await c.cargarSaldoAnteriorChip(evento);
@@ -85,6 +98,7 @@ vm.runInNewContext(ts.transpile(`class Completo {${miembros}};globalThis.Complet
   const descargada = XLSX.utils.sheet_to_json(reabierto.Sheets.Reporte, { header: 1 }).find(f => f[0] === '1');
   cerca(descargada[2], proyeccion.ajustes.find(f => f.codigo === '1').saldoAnterior, 'Padre recalculado desde hijos en descarga CHIP');
   const anteriorSnapshot = JSON.stringify(c.datosReporteActual.map(f => [f.codigo, f.saldoAnterior, f.nuevoSaldo, f.tipoDeCuenta, f.compartidoTipo]));
+  entorno.alertasEsperadas = prepararAjusteSaldoAnteriorChip(registros, c.datosReporteActual).revision.filter(f => !f.motivo && !f.propagada && f.revisar).length;
   await c.cargarSaldoAnteriorChip(evento);
   assert.equal(JSON.stringify(c.datosReporteActual.map(f => [f.codigo, f.saldoAnterior, f.nuevoSaldo, f.tipoDeCuenta, f.compartidoTipo])), anteriorSnapshot, 'Repetir el mismo archivo no vuelve a sumar las diferencias');
   const recuperado = new entorno.Completo(); recuperado.restaurarProgreso();

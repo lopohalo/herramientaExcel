@@ -29817,21 +29817,22 @@ export class PruebaComponent implements OnInit {
       const libro = XLSX.read(await archivo.arrayBuffer(), { type: 'array' });
       const registros = leerSaldoAnteriorChip(libro.SheetNames.map(nombre => XLSX.utils.sheet_to_json<any[]>(libro.Sheets[nombre], { header: 1, defval: null })));
       const propuesta = prepararAjusteSaldoAnteriorChip(registros, vistaBase);
-      const aplicables = propuesta.revision.filter(f => !f.motivo);
+      const aplicables = propuesta.revision.filter(f => !f.motivo && !f.propagada);
       if (!aplicables.length) throw new Error('Ningún código del archivo coincide con las cuentas del CHIP actual.');
       const grandes = aplicables.filter(f => f.revisar);
+      const sinCoincidencia = propuesta.revision.filter(f => !!f.motivo && !f.padre);
       const escapar = (v: any): string => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
       const moneda = (v: number) => v.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const filas = aplicables.slice().sort((a, b) => Number(b.revisar) - Number(a.revisar) || a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
       const confirmado = await Swal.fire({
         title: grandes.length ? 'Revisión requerida: diferencias superiores a $1.000' : 'Revisar saldo anterior CHIP',
         width: 1100, icon: grandes.length ? 'warning' : 'info',
-        html: `<p>${escapar(archivo.name)} · ${registros.length} códigos leídos · ${aplicables.filter(f => !f.propagada).length} coincidencias · ${propuesta.propagadas.length} padres recalculados.</p>
+        html: `<p>${escapar(archivo.name)} · ${registros.length} códigos leídos · ${aplicables.length} cuentas hijas coincidentes · ${propuesta.propagadas.length} padres recalculados.</p>
           <p>Saldo final del archivo → saldo anterior del CHIP. Se conserva débito y crédito, se recalcula el nuevo saldo y se ajusta la distribución de activos y pasivos en el componente de mayor valor absoluto.</p>
           <p>Solo se reemplazan las cuentas hijas del último nivel CHIP. Los padres del archivo no se reemplazan: se recalculan desde sus hijos, sin duplicar ajustes. Los recálculos siguientes de CHIP conservarán este ajuste; la base de los otros informes permanece intacta. Los valores editados antes con No recalcular siguen separados y no se usan para calcular.</p>
-          <p><strong>${grandes.length} cuentas requieren revisión:</strong> diferencia absoluta mayor a $1.000 en saldo anterior o nuevo saldo. Las cuentas con exactamente $1.000 no superan el umbral.</p>
-          <div style="max-height:340px;overflow:auto;text-align:left"><table style="width:100%;font-size:12px"><thead><tr><th>Cuenta</th><th>Saldo anterior en base CHIP</th><th>Saldo anterior propuesto</th><th>Diferencia</th><th>Nuevo saldo actual</th><th>Nuevo saldo recalculado</th></tr></thead><tbody>${filas.map(f => `<tr style="background:${f.revisar ? '#fff3d6' : 'transparent'}"><td>${escapar(f.codigo)} ${escapar(f.nombre)}${f.propagada ? ' (padre recalculado)' : ''}${f.revisar ? ' · REVISAR' : ''}</td><td>${moneda(f.anterior)}</td><td>${moneda(f.reemplazo)}</td><td>${moneda(f.diferencia)}</td><td>${moneda(f.nuevoAnterior)}</td><td>${moneda(f.nuevoCalculado)}</td></tr>`).join('')}</tbody></table></div>
-          <details style="margin-top:12px;text-align:left"><summary>Cuentas padre o sin coincidencia (${propuesta.revision.filter(f => f.motivo).length})</summary>${propuesta.revision.filter(f => f.motivo).map(f => `<p>${escapar(f.codigo)}: ${escapar(f.motivo)}</p>`).join('')}</details>
+          <p><strong>${grandes.length} cuentas hijas requieren revisión:</strong> diferencia absoluta mayor a $1.000 en saldo anterior o nuevo saldo. Las cuentas con exactamente $1.000 no superan el umbral.</p>
+          <div style="max-height:340px;overflow:auto;text-align:left"><table style="width:100%;font-size:12px"><thead><tr><th>Cuenta</th><th>Saldo anterior en base CHIP</th><th>Saldo anterior propuesto</th><th>Diferencia</th><th>Nuevo saldo actual</th><th>Nuevo saldo recalculado</th></tr></thead><tbody>${filas.map(f => `<tr style="background:${f.revisar ? '#fff3d6' : 'transparent'}"><td>${escapar(f.codigo)} ${escapar(f.nombre)}${f.revisar ? ' · REVISAR' : ''}</td><td>${moneda(f.anterior)}</td><td>${moneda(f.reemplazo)}</td><td>${moneda(f.diferencia)}</td><td>${moneda(f.nuevoAnterior)}</td><td>${moneda(f.nuevoCalculado)}</td></tr>`).join('')}</tbody></table></div>
+          ${sinCoincidencia.length ? `<details style="margin-top:12px;text-align:left"><summary>Cuentas hijas sin coincidencia (${sinCoincidencia.length})</summary>${sinCoincidencia.map(f => `<p>${escapar(f.codigo)}: ${escapar(f.motivo)}</p>`).join('')}</details>` : ''}
           ${grandes.length ? '<label style="display:block;margin-top:18px;text-align:left"><input id="confirmar-saldo-chip" type="checkbox"> Revisé las cuentas resaltadas y confirmo aplicar estas diferencias superiores a $1.000.</label>' : ''}
           <p>Se guardan los ajustes en la tabla y en la descarga CHIP. Puedes cancelar sin aplicar cambios.</p>`,
         showCancelButton: true, confirmButtonText: 'Aplicar y recalcular solo CHIP', cancelButtonText: 'Cancelar',
