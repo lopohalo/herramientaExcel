@@ -1,3 +1,4 @@
+import { proyectarCostosChip } from './costos-chip';
 import { leerSaldoAnteriorChip, prepararAjusteSaldoAnteriorChip } from './importar-saldo-chip';
 import { leerArchivoCuentasOrden, integrarCuentasOrden, resumenCuentasOrden } from './cuentas-orden';
 import { interpretarImportePegado } from './modall/importe-pegado';
@@ -27815,7 +27816,7 @@ export class PruebaComponent implements OnInit {
     } else if (this.reporteActivo === 'chip') {
       this.asegurarTablaInicial();
       this.tablaInicialGuardada = normalizarFuenteBalance(this.tablaInicialGuardada);
-      const fuente = new Map((this.baseRecalculoChip?.length ? this.baseRecalculoChip : this.tablaInicialGuardada).map(fila => [fila.codigo, fila]));
+      const fuente = new Map(this.obtenerBaseCalculoChip().map(fila => [fila.codigo, fila]));
       normalizada = base.map((fila: any) => {
         const codigo = String(fila.codigo).trim();
         const manual = this.ajustesManualesChip?.[codigo];
@@ -29274,10 +29275,19 @@ export class PruebaComponent implements OnInit {
     this.mostrarReporteGenerado('Resultados');
   }
 
+  avisosCostosChip: string[] = [];
+
+  private obtenerBaseCalculoChip(): any[] {
+    const proyeccion = proyectarCostosChip(this.baseRecalculoChip?.length ? this.baseRecalculoChip : this.tablaInicialGuardada);
+    this.avisosCostosChip = proyeccion.avisos;
+    const nombres = new Map((this.modeloDeDatosSistemaContaduria || []).map(f => [String(f.codigo).trim(), f.nombre]));
+    return proyeccion.cuentas.map(f => ({ ...f, nombre: f.nombre || nombres.get(f.codigo) || f.codigo }));
+  }
+
   generarReporteChip() {
     this.mostrarTabla = false;
     this.asegurarTablaInicial();
-    this.datosTabla = this.clonarDatos(this.tablaInicialGuardada);
+    this.datosTabla = this.obtenerBaseCalculoChip();
     let x: any = [];
     this.modeloReporteChip.forEach((element) => {
       let y = this.datosTabla.filter(
@@ -29810,7 +29820,7 @@ export class PruebaComponent implements OnInit {
       if (!/\.xlsx?$/i.test(archivo.name)) throw new Error('Selecciona el informe CHIP anterior en Excel (.xls o .xlsx).');
       this.normalizarVistaEditable();
       const vista = this.clonarDatos(this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla);
-      const fuenteCalculo = this.clonarDatos(this.baseRecalculoChip?.length ? this.baseRecalculoChip : this.tablaInicialGuardada);
+      const fuenteCalculo = this.clonarDatos(this.obtenerBaseCalculoChip());
       const instantanea = JSON.stringify({ vista, fuente: fuenteCalculo });
       const mapaBase = new Map(fuenteCalculo.map((f: any) => [f.codigo, f]));
       const vistaBase = vista.map((f: any) => ({ ...f, ...(mapaBase.get(f.codigo) || {}) }));
@@ -29845,7 +29855,7 @@ export class PruebaComponent implements OnInit {
         },
       });
       if (!confirmado.isConfirmed) return;
-      if (this.reporteActivo !== 'chip' || instantanea !== JSON.stringify({ vista: this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla, fuente: this.baseRecalculoChip?.length ? this.baseRecalculoChip : this.tablaInicialGuardada })) throw new Error('El reporte cambió durante la revisión. Vuelve a cargar el archivo para revisar los valores actuales.');
+      if (this.reporteActivo !== 'chip' || instantanea !== JSON.stringify({ vista: this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla, fuente: this.obtenerBaseCalculoChip() })) throw new Error('El reporte cambió durante la revisión. Vuelve a cargar el archivo para revisar los valores actuales.');
       const campos = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
       const manuales = { ...this.ajustesManualesChip };
       propuesta.ajustes.forEach(fila => {
@@ -29853,7 +29863,7 @@ export class PruebaComponent implements OnInit {
         const deudora = ['1', '5', '6', '7', '8'].includes(codigo.split('.')[0]);
         const natural = deudora ? 'DB' : 'CR', contraria = deudora ? 'CR' : 'DB';
         const valores = Object.fromEntries(campos.map(c => [c, Number(fila[c] || 0)]));
-        mapaBase.set(codigo, { ...mapaBase.get(codigo), ...valores, saldoRecalculadoChip: true,
+        mapaBase.set(codigo, { ...mapaBase.get(codigo), ...valores, costoGeneradoChip: false, chipCuentaCostoEditada: propuesta.revision.some(r => r.codigo === codigo && !r.motivo && !r.propagada), saldoRecalculadoChip: true,
           tipoSaldoAnterior: valores['saldoAnterior'] < 0 ? contraria : natural, tipoSaldoNuevo: valores['nuevoSaldo'] < 0 ? contraria : natural });
         if (manuales[codigo]) {
           // Se reemplaza saldo anterior y sus resultados, manteniendo visibles
@@ -29878,7 +29888,7 @@ export class PruebaComponent implements OnInit {
   aplicarEdicionChip(resultados: any[]): void {
     if (this.reporteActivo !== 'chip') throw new Error('Esta modalidad solo está disponible en el reporte CHIP.');
     this.asegurarTablaInicial();
-    const fuente = normalizarFuenteBalance(this.baseRecalculoChip?.length ? this.baseRecalculoChip : this.tablaInicialGuardada);
+    const fuente = normalizarFuenteBalance(this.obtenerBaseCalculoChip());
     const campos = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
     const calculados: any[] = [];
     const manuales = { ...this.ajustesManualesChip };
@@ -29906,7 +29916,8 @@ export class PruebaComponent implements OnInit {
     if (calculados.length) {
       this.datosTabla = this.clonarDatos(fuente);
       this.aplicarAjustesDirectosAlReporte(calculados);
-      if (this.baseRecalculoChip?.length) this.baseRecalculoChip = normalizarFuenteBalance(this.datosTabla);
+      this.datosTabla.forEach((f: any) => { if (calculados.some(a => a.codigo === f.codigo)) { f.costoGeneradoChip = false; f.chipCuentaCostoEditada = true; } });
+      if (this.baseRecalculoChip?.length || fuente.some(f => /^7(?:\.|$)/.test(f.codigo))) this.baseRecalculoChip = normalizarFuenteBalance(this.datosTabla);
       else this.guardarFuenteOriginal(this.datosTabla);
     }
     this.ajustesManualesChip = manuales;
@@ -29931,7 +29942,7 @@ export class PruebaComponent implements OnInit {
       data: {
         tipo: 'ajustarCorrienteNoCorriente',
         reporte: this.reporteActivo,
-        basesChip: this.reporteActivo === 'chip' ? this.clonarDatos(this.baseRecalculoChip?.length ? this.baseRecalculoChip : this.tablaInicialGuardada) : [],
+        basesChip: this.reporteActivo === 'chip' ? this.clonarDatos(this.obtenerBaseCalculoChip()) : [],
         data: this.clonarDatos(this.seleccionadosNewTable),
       },
     });

@@ -8,7 +8,7 @@ function cargar(nombre) {
   return c.exports;
 }
 const { leerSaldoAnteriorChip, prepararAjusteSaldoAnteriorChip } = cargar('importar-saldo-chip.ts');
-const funciones = Object.assign({}, ...['fuente-balance.ts', 'importar-saldo-chip.ts', 'balance-historico.ts', 'importar-balance.ts'].map(cargar));
+const funciones = Object.assign({}, ...['costos-chip.ts', 'fuente-balance.ts', 'importar-saldo-chip.ts', 'balance-historico.ts', 'importar-balance.ts'].map(cargar));
 const cerca = (a, b, texto) => assert(Math.abs(a - b) < .005, `${texto}: ${a} != ${b}`);
 const fila = (codigo, importe) => ({ codigo, nombre: codigo, saldoAnterior: importe, debito: 0, credito: 0, nuevoSaldo: importe, tipoDeCuenta: 0, compartidoTipo: importe });
 const registro = (codigo, importe) => ({ codigo, nombre: codigo, saldoFinal: importe });
@@ -75,6 +75,18 @@ vm.runInNewContext(ts.transpile(`class Completo {${miembros}};globalThis.Complet
     c.modeloReporteChip = registros.map(r => ({ codigo: r.codigo }));
   }
   c.generarReporteChip();
+  if (process.argv[3]) {
+    const raiz7 = c.datosReporteActual.find(f => f.codigo === '7');
+    cerca(raiz7.saldoAnterior, 0, 'Clase 7 inicial compensada');
+    cerca(raiz7.nuevoSaldo, 0, 'Clase 7 final compensada');
+    c.exportarLibroInstitucional();
+    const tablaChip = XLSX.utils.sheet_to_json(exportado.Sheets.Reporte, { header: 1 });
+    const descarga7 = tablaChip.find(f => f[0] === '7');
+    cerca(descarga7[2], 0, 'Descarga CHIP clase 7 inicial');
+    cerca(descarga7[5], 0, 'Descarga CHIP clase 7 final');
+    cerca(c.datosReporteActual.find(f => f.codigo === '6').nuevoSaldo,
+      c.tablaInicialGuardada.find(f => f.codigo === '7').nuevoSaldo, 'Clase 6 recibe costos solo en CHIP');
+  }
   const fuenteAntes = JSON.stringify(c.tablaInicialGuardada), manualAntes = JSON.stringify(c.ajustesManualesChip);
   const proyeccion = prepararAjusteSaldoAnteriorChip(registros, c.datosReporteActual);
   entorno.reporteParaValidar = c.datosReporteActual;
@@ -88,7 +100,7 @@ vm.runInNewContext(ts.transpile(`class Completo {${miembros}};globalThis.Complet
   assert.equal(JSON.stringify(c.tablaInicialGuardada), fuenteAntes, 'Recalcular únicamente CHIP conserva la base de todos los otros informes');
   for (const revision of proyeccion.revision.filter(f => !f.motivo)) {
     const mostrada = c.datosReporteActual.find(f => f.codigo === revision.codigo);
-    cerca(mostrada.saldoAnterior, revision.reemplazo, 'Saldo anterior reemplazado');
+    cerca(mostrada.saldoAnterior, revision.reemplazo, 'Saldo anterior reemplazado ' + revision.codigo);
     cerca(mostrada.nuevoSaldo, revision.nuevoCalculado, 'Nuevo saldo recalculado solo en CHIP');
     assert.equal(mostrada.saldoAnteriorImportadoChip, true);
   }

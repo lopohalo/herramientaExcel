@@ -27,7 +27,7 @@ const clase = source.statements.find(ts.isClassDeclaration);
 let exportado;
 const contexto = {
   leerArchivoCuentasOrden, integrarCuentasOrden, resumenCuentasOrden,
-  XLSX, leerBalanceOficialTxt, limpiarFilasBalance, TextDecoder, prepararDetalleHistorico, agruparDetalleHistorico, interpretarImportePegado, agregarNotasFinancieras, leerFuenteNotasBase, validarNotasFinancieras, crearEstadosInstitucionales, normalizarFuenteBalance, crearLectorBalance, leerSaldosCiclo, revisarSaldosCiclo,
+  ...cargar('costos-chip.ts'), XLSX, leerBalanceOficialTxt, limpiarFilasBalance, TextDecoder, prepararDetalleHistorico, agruparDetalleHistorico, interpretarImportePegado, agregarNotasFinancieras, leerFuenteNotasBase, validarNotasFinancieras, crearEstadosInstitucionales, normalizarFuenteBalance, crearLectorBalance, leerSaldosCiclo, revisarSaldosCiclo,
   XLSXStyle: { ...XLSX, writeFile: libro => { exportado = libro; } },
   Swal: { fire() {} },
 };

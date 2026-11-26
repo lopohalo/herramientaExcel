@@ -10,7 +10,7 @@ function cargar(nombre) {
 const normalizacion = cargar('fuente-balance.ts');
 const almacen = new Map();
 let exportado;
-const entorno = { ...normalizacion, Subject: require('rxjs').Subject, localStorage: {
+const entorno = { ...cargar('costos-chip.ts'), ...normalizacion, Subject: require('rxjs').Subject, localStorage: {
   get length() { return almacen.size; }, key: i => [...almacen.keys()][i], getItem: k => almacen.get(k) || null, setItem: (k, v) => almacen.set(k, v), removeItem: k => almacen.delete(k),
 }, console: { log() {} }, Swal: { fire: async () => ({ isConfirmed: true }) }, XLSXStyle: { ...XLSX, writeFile: libro => exportado = libro }, interpretarImportePegado: cargar('modall/importe-pegado.ts').interpretarImportePegado };
 function clase(nombre, identificador, conCampos) {
