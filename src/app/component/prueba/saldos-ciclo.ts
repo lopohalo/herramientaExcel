@@ -8,6 +8,7 @@ export interface RevisionSaldoCiclo extends SaldoCiclo {
   noCorriente: number;
   motivo: string;
 }
+const redondear = (n: number): number => Math.round((n + Math.sign(n) * Number.EPSILON) * 100) / 100;
 const encabezado = (valor: any): string => String(valor ?? '').normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -29,7 +30,8 @@ export function leerSaldosCiclo(hojas: any[][][]): SaldoCiclo[] {
       const corriente = typeof bruto === 'number' ? bruto : interpretarImportePegado(String(bruto ?? ''));
       if (corriente === null || !Number.isFinite(corriente)) throw new Error(`SC Año Vigente inválido para ${rubro}.`);
       if (registros.has(rubro)) throw new Error(`El rubro ${rubro} está repetido. Revisa el archivo antes de aplicarlo.`);
-      registros.set(rubro, { rubro, corriente });
+      // Excel puede guardar 2133420412.6200001 aunque muestre dos decimales.
+      registros.set(rubro, { rubro, corriente: redondear(corriente) });
     });
   });
   if (!detectada) throw new Error('El archivo debe incluir las columnas Rubro y SC Año Vigente.');
@@ -46,8 +48,8 @@ export function revisarSaldosCiclo(registros: SaldoCiclo[], fuente: any[]): Revi
     const motivo = !cuenta ? 'No existe en el balance cargado' :
       !/^[12]/.test(registro.rubro) ? 'Solo se distribuyen activos y pasivos' :
       tieneHijos ? 'Es una cuenta padre; requiere rubros de detalle' : '';
-    const saldo = Number(cuenta?.nuevoSaldo || 0);
+    const saldo = redondear(Number(cuenta?.nuevoSaldo || 0));
     return { ...registro, codigo, nombre: cuenta?.nombre || '', saldo,
-      noCorriente: saldo - registro.corriente, motivo };
+      noCorriente: redondear(saldo - registro.corriente), motivo };
   });
 }

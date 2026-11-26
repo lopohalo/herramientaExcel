@@ -68,6 +68,7 @@
         <div class="account-name">{{ item.nombre }}</div>
         <div class="balance-summary"><small>Total clasificado</small><strong>{{ totalesDistribucion[i] | number:'1.2-2' }}</strong></div>
       </div>
+      <p *ngIf="nuevosSaldos[i] < 0">El saldo se distribuye con signo negativo. Usa las flechas para intercambiar corriente y no corriente conservando ese signo y el total.</p>
       <div class="previous-balance-row">
         <label class="previous-balance-input"><span>Saldo anterior</span><div class="money-input"><span>$</span><input type="number" step="any" (paste)="pegarImporte($event, i, 'saldoAnterior')" [(ngModel)]="saldosAnteriores[i]" (ngModelChange)="actualizarSaldoAnterior(i)" /></div></label>
         <div class="calculated-balance"><div><small>Nuevo saldo calculado</small><span>Débito y crédito se conservan</span></div><strong>{{ nuevosSaldos[i] | number:'1.2-2' }}</strong></div>

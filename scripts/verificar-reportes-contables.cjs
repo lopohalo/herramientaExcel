@@ -198,6 +198,72 @@ for (const [clase, corriente, noCorriente, total] of [['1', 'TOTAL-AC', 'TOTAL-A
   esperadoEditado[total] = hojas.reduce((s, f) => s + f.nuevoSaldo, 0);
 }
 verificar(editado.datosTabla, esperadoEditado, '40 redistribuciones sucesivas');
+// Regresión de la captura: auxiliar CR positivo en pantalla y padres vacíos.
+const importeDeterioro = 12220888;
+const hojaDeterioro = '1.2.80.42.01';
+const brutoInversiones = 341217083.01;
+const netoInversiones = brutoInversiones - importeDeterioro;
+const cuentaDeterioroCruda = [
+  ...['1', '1.2'].map(codigo => ({ codigo, saldoAnterior: netoInversiones, nuevoSaldo: netoInversiones, debito: 0, credito: 0, tipoDeCuenta: 0, compartidoTipo: netoInversiones })),
+  { codigo: '1.2.24', saldoAnterior: brutoInversiones, nuevoSaldo: brutoInversiones, debito: 0, credito: 0, tipoDeCuenta: 0, compartidoTipo: brutoInversiones },
+  ...['1.2.24.13', '1.2.80', '1.2.80.42'].map(codigo => ({ codigo, saldoAnterior: 0, nuevoSaldo: 0, debito: 0, credito: 0, tipoDeCuenta: 0, compartidoTipo: 0 })),
+  { codigo: '1.2.24.13.01', saldoAnterior: importeDeterioro, nuevoSaldo: importeDeterioro, debito: 0, credito: 0, tipoSaldoAnterior: 'DB', tipoSaldoNuevo: 'DB', tipoDeCuenta: 0, compartidoTipo: importeDeterioro },
+  { codigo: '1.2.24.15.01', saldoAnterior: brutoInversiones - importeDeterioro, nuevoSaldo: brutoInversiones - importeDeterioro, debito: 0, credito: 0, tipoDeCuenta: 0, compartidoTipo: brutoInversiones - importeDeterioro },
+  { codigo: hojaDeterioro, nombre: 'SOCIEDADES ECONOMIA MIXTA (CR)', saldoAnterior: importeDeterioro, nuevoSaldo: importeDeterioro, debito: 0, credito: 0, tipoSaldoAnterior: 'CR', tipoSaldoNuevo: 'CR', tipoDeCuenta: 0, compartidoTipo: importeDeterioro },
+];
+for (const tipo of ['original', 'chip']) {
+  const c = componente(JSON.parse(JSON.stringify(cuentaDeterioroCruda)));
+  c.reporteActivo = tipo;
+  c.normalizarVistaEditable();
+  for (const codigo of [hojaDeterioro, '1.2.80.42', '1.2.80']) {
+    const f = c.datosTabla.find(f => f.codigo === codigo);
+    cerca(f.nuevoSaldo, -importeDeterioro, `${tipo}: CR y padre coherentes antes de editar`);
+    cerca(f.compartidoTipo, -importeDeterioro, `${tipo}: NC firmado`);
+  }
+  const originalMonetario = JSON.parse(JSON.stringify(c.datosTabla));
+  for (let vez = 0; vez < 20; vez++) {
+    const actual = c.datosTabla.find(f => f.codigo === hojaDeterioro);
+    c.aplicarAjustesDirectosAlReporte([{ ...actual, tipoDeCuenta: vez % 2 === 0 ? -importeDeterioro : 0, compartidoTipo: vez % 2 === 0 ? 0 : -importeDeterioro }]);
+    for (const codigo of ['1.2.80.42', '1.2.80']) {
+      const padre = c.datosTabla.find(f => f.codigo === codigo);
+      cerca(padre.tipoDeCuenta, vez % 2 === 0 ? -importeDeterioro : 0, 'El padre recibe el traslado con signo CR');
+      cerca(padre.compartidoTipo, vez % 2 === 0 ? 0 : -importeDeterioro, 'Sin contrapartida fantasma en NC del padre');
+    }
+    for (const antes of originalMonetario) {
+      const despues = c.datosTabla.find(f => f.codigo === antes.codigo);
+      for (const campo of ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo']) cerca(despues[campo], antes[campo], 'El traslado conserva los saldos y movimientos');
+    }
+    cerca(c.datosTabla.find(f => f.codigo === '1').nuevoSaldo, netoInversiones, 'Total superior no cambia');
+  }
+}
+for (const tipo of ['original', 'chip']) {
+  const filtrado = componente(JSON.parse(JSON.stringify(cuentaDeterioroCruda)));
+  filtrado.reporteActivo = tipo;
+  filtrado.datosReporteActual = filtrado.datosTabla;
+  filtrado.datosTabla = filtrado.datosTabla.filter(f => f.codigo === hojaDeterioro);
+  filtrado.normalizarVistaEditable();
+  assert.equal(filtrado.datosTabla.length, 1, 'Conservar la vista filtrada al normalizar');
+  assert(filtrado.datosReporteActual.some(f => f.codigo === '1.2.24.15.01'), 'Editar desde el filtro conserva las cuentas fuera de él');
+  cerca(filtrado.datosTabla[0].nuevoSaldo, -importeDeterioro, 'Signo CR también en la vista filtrada');
+}
+// Persistencia antigua después del bug: distribución desfasada, aunque suma el saldo.
+const deterioroGuardado = normalizarFuenteBalance(cuentaDeterioroCruda);
+for (const fila of deterioroGuardado) {
+  if ([hojaDeterioro, '1.2.80', '1.2.80.42', '1.2', '1'].includes(fila.codigo)) {
+    fila.tipoDeCuenta = fila.codigo === hojaDeterioro ? -importeDeterioro : importeDeterioro;
+    fila.compartidoTipo = fila.nuevoSaldo - fila.tipoDeCuenta;
+  }
+}
+const repararDeterioro = componente(deterioroGuardado);
+repararDeterioro.reporteActivo = 'original';
+repararDeterioro.aplicarAjustesDirectosAlReporte([{ ...deterioroGuardado.find(f => f.codigo === hojaDeterioro) }]);
+for (const codigo of ['1.2.80', '1.2.80.42']) {
+  const padre = repararDeterioro.datosTabla.find(f => f.codigo === codigo);
+  cerca(padre.tipoDeCuenta, -importeDeterioro, 'Reparar padre persistido con delta cero');
+  cerca(padre.compartidoTipo, 0, 'Eliminar distribución fantasma persistida');
+}
+cerca(repararDeterioro.datosTabla.find(f => f.codigo === '1').tipoDeCuenta, -importeDeterioro, 'Reparar antecesor superior desde sus hijos');
+console.log('OK deterioro CR 1.2.80.42.01: vistas original/CHIP, padres vacíos y 40 traslados sin alterar totales.');
 const argumentos = process.argv.slice(2);
 const indiceOrden = argumentos.indexOf('--orden');
 const archivoOrden = indiceOrden < 0 ? null : argumentos.splice(indiceOrden, 2)[1];
@@ -268,12 +334,14 @@ if (archivoCiclos && ultimaFuente) {
       cerca(actual.tipoDeCuenta, f.corriente, 'Corriente desde SC Año Vigente');
       cerca(actual.compartidoTipo, actual.nuevoSaldo - f.corriente, 'Resta no corriente');
     });
-    c.tablaInicialGuardada.forEach((f, i) => {
-      for (const campo of ['nuevoSaldo', 'saldoAnterior', 'debito', 'credito']) assert.equal(f[campo], previos[i][campo], `Conservar ${campo}`);
+    previos.forEach(antes => {
+      const despues = c.tablaInicialGuardada.find(f => f.codigo === antes.codigo);
+      assert(despues, `Conservar cuenta ${antes.codigo}`);
+      for (const campo of ['nuevoSaldo', 'saldoAnterior', 'debito', 'credito']) assert.equal(despues[campo], antes[campo], `Conservar ${campo}`);
     });
     if (vuelta === 0) console.log(`OK auxiliar real: ${registros.length} rubros, ${aplicables.length} coinciden, ${omitidas.length} no encontrados (todos cero).`);
   }
-  const suma = (clase, campo) => c.tablaInicialGuardada.filter(f => f.codigo.startsWith(clase + '.')).reduce((n, f) => n + f[campo], 0);
+  const suma = (clase, campo) => c.tablaInicialGuardada.filter(f => f.codigo.startsWith(clase + '.') && !c.tablaInicialGuardada.some(otra => otra.codigo.startsWith(f.codigo + '.'))).reduce((n, f) => n + f[campo], 0);
   verificar(c.tablaInicialGuardada, { 'TOTAL-A': suma('1', 'nuevoSaldo'), 'TOTAL-AC': suma('1', 'tipoDeCuenta'), 'TOTAL-ANC': suma('1', 'compartidoTipo'), 'TOTAL-P': suma('2', 'nuevoSaldo'), 'TOTAL-PC': suma('2', 'tipoDeCuenta'), 'TOTAL-PNC': suma('2', 'compartidoTipo'), 'TOTAL-PAT': suma('3', 'nuevoSaldo') }, 'Después del auxiliar y su segunda carga');
 }
 // Procesamiento completo del Excel, incluyendo los auxiliares que genera el sistema.

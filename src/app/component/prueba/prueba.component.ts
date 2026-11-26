@@ -27797,7 +27797,25 @@ export class PruebaComponent implements OnInit {
     }, 0);
   }
 
+  private normalizarVistaEditable(): void {
+    const base = this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla;
+    const filtrada = base.length !== this.datosTabla.length;
+    const visibles = new Set(this.datosTabla.map((fila: any) => String(fila.codigo).trim()));
+    let normalizada: any[];
+    if (!this.reporteActivo || this.reporteActivo === 'original') {
+      normalizada = normalizarFuenteBalance(base);
+    } else if (this.reporteActivo === 'chip') {
+      this.asegurarTablaInicial();
+      this.tablaInicialGuardada = normalizarFuenteBalance(this.tablaInicialGuardada);
+      const fuente = new Map(this.tablaInicialGuardada.map(fila => [fila.codigo, fila]));
+      normalizada = base.map((fila: any) => ({ ...fila, ...(fuente.get(String(fila.codigo).trim()) || {}) }));
+    } else return;
+    this.datosReporteActual = normalizada;
+    this.datosTabla = filtrada ? normalizada.filter(fila => visibles.has(fila.codigo)) : normalizada;
+  }
+
   consultarTabla() {
+    this.normalizarVistaEditable();
     // for (let index = 0; index < this.datosTabla.length; index++) {
     //   this.datosTabla[index].tipo = false;
     // }
@@ -28667,8 +28685,8 @@ export class PruebaComponent implements OnInit {
       revision = revisarSaldosCiclo(registros, aislado.datosTabla);
       revision.filter(fila => !fila.motivo).forEach(fila => {
         const cuenta = aislado.datosTabla.find((c: any) => c.codigo === fila.codigo);
-        cuenta.tipoDeCuenta = fila.corriente;
-        cuenta.compartidoTipo = fila.noCorriente;
+        cuenta.tipoDeCuenta = this.redondearImporte(fila.corriente);
+        cuenta.compartidoTipo = this.redondearImporte(fila.noCorriente);
         cuenta.clasificacionPendiente = false;
       });
     }
@@ -28684,7 +28702,7 @@ export class PruebaComponent implements OnInit {
         <p>${revision.filter(f => !f.motivo).length} rubros del ciclo aplicables · ${revision.filter(f => f.motivo).length} omitidos.</p>
         <p>Los saldos sin plazo definido se conservan en no corriente y se identifican en el detalle. El periodo actual no se modifica.</p>
         <p>Puedes editar corriente aquí. No corriente se calcula restando al saldo; los cambios solo afectan al periodo base.</p>
-        <div style="max-height:330px;overflow:auto;text-align:left"><table style="width:100%;font-size:12px"><thead><tr><th>Cuenta</th><th>Saldo</th><th>Corriente</th><th>No corriente</th></tr></thead><tbody>${aislado.datosTabla.map((f: any, i: number) => `<tr><td>${escapar(f.codigo)} ${escapar(f.nombre)} ${f.clasificacionPendiente ? '(Revisar distribución)' : ''}</td><td>${moneda(f.nuevoSaldo)}</td><td><input type="text" inputmode="decimal" data-corriente-base="${i}" value="${f.tipoDeCuenta}" style="width:140px"></td><td data-no-corriente-base="${i}">${moneda(f.compartidoTipo)}</td></tr>`).join('')}</tbody></table></div>
+        <div style="max-height:330px;overflow:auto;text-align:left"><table style="width:100%;font-size:12px"><thead><tr><th>Cuenta</th><th>Saldo</th><th>Corriente</th><th>No corriente</th></tr></thead><tbody>${aislado.datosTabla.map((f: any, i: number) => `<tr><td>${escapar(f.codigo)} ${escapar(f.nombre)} ${f.clasificacionPendiente ? '(Revisar distribución)' : ''}</td><td>${moneda(f.nuevoSaldo)}</td><td><input type="text" inputmode="decimal" data-corriente-base="${i}" value="${Number(f.tipoDeCuenta).toFixed(2)}" style="width:140px"></td><td data-no-corriente-base="${i}">${moneda(f.compartidoTipo)}</td></tr>`).join('')}</tbody></table></div>
         <details style="margin-top:12px;text-align:left"><summary>Rubros de ciclo omitidos (${revision.filter(f => f.motivo).length})</summary>${revision.filter(f => f.motivo).map(f => `<p>${escapar(f.codigo)}: ${escapar(f.motivo)}</p>`).join('')}</details>`,
       showCancelButton: true, confirmButtonText: 'Descargar comparativo', cancelButtonText: 'Cancelar', confirmButtonColor: '#176b4d',
       didOpen: () => {
@@ -28700,7 +28718,17 @@ export class PruebaComponent implements OnInit {
       preConfirm: () => {
         const entradas = Array.from(document.querySelectorAll<HTMLInputElement>('[data-corriente-base]'));
         const valores = entradas.map(input => interpretarImportePegado(input.value));
-        if (valores.some(v => v === null)) { Swal.showValidationMessage('Revisa los importes de corriente del periodo base.'); return false; }
+        const invalido = valores.findIndex(v => v === null);
+        if (invalido >= 0) {
+          const entrada = entradas[invalido];
+          const cuenta = aislado.datosTabla[invalido];
+          entrada.setAttribute('aria-invalid', 'true');
+          entrada.focus();
+          entrada.scrollIntoView({ block: 'center' });
+          Swal.showValidationMessage(`Revisa Corriente en la cuenta ${escapar(cuenta.codigo)}: ingresa un importe válido, por ejemplo 2.133.420.412,62.`);
+          return false;
+        }
+        entradas.forEach(entrada => entrada.removeAttribute('aria-invalid'));
         valores.forEach((corriente, i) => {
           const cuenta = aislado.datosTabla[i];
           if (cuenta.tipoDeCuenta !== corriente) cuenta.clasificacionPendiente = false;
@@ -29653,6 +29681,13 @@ export class PruebaComponent implements OnInit {
   }
 
   aplicarAjustesDirectosAlReporte(resultados: any[]): void {
+    // El delta debe partir de los mismos saldos firmados que leen los reportes.
+    // No normalizar aquí las filas resumidas por sección: pueden repetir código.
+    const esFuenteCompleta = !this.datosTabla.some((fila: any) => fila.seccion);
+    if (esFuenteCompleta) {
+      this.datosTabla = normalizarFuenteBalance(this.datosTabla);
+    }
+    resultados = resultados.map(ajuste => normalizarFuenteBalance([ajuste]).find(fila => fila.codigo === String(ajuste.codigo).trim()) || ajuste);
     resultados.forEach((ajuste: any) => {
       const cuenta = this.datosTabla.find(
         (item: any) =>
@@ -29690,22 +29725,46 @@ export class PruebaComponent implements OnInit {
           !codigoPadre.startsWith('TOTAL')
         ) {
           padre.tipoDeCuenta =
-            this.valorNumerico(padre.tipoDeCuenta) + diferenciaCorriente;
+            this.redondearImporte(this.valorNumerico(padre.tipoDeCuenta) + diferenciaCorriente);
           padre.compartidoTipo =
-            this.valorNumerico(padre.compartidoTipo) + diferenciaNoCorriente;
+            this.redondearImporte(this.valorNumerico(padre.compartidoTipo) + diferenciaNoCorriente);
           padre.saldoAnterior =
-            this.valorNumerico(padre.saldoAnterior) + diferenciaSaldoAnterior;
+            this.redondearImporte(this.valorNumerico(padre.saldoAnterior) + diferenciaSaldoAnterior);
           padre.nuevoSaldo =
-            this.valorNumerico(padre.nuevoSaldo) + diferenciaNuevoSaldo;
+            this.redondearImporte(this.valorNumerico(padre.nuevoSaldo) + diferenciaNuevoSaldo);
         }
       });
     });
+    if (esFuenteCompleta) {
+      // Reparar también padres guardados por versiones anteriores. Solo la rama
+      // editada se recompone y únicamente si sus hijos explican su saldo total.
+      const ancestros = new Set<string>();
+      resultados.forEach(ajuste => {
+        const partes = String(ajuste.codigo).trim().split('.');
+        for (let n = 1; n < partes.length; n++) ancestros.add(partes.slice(0, n).join('.'));
+      });
+      Array.from(ancestros).sort((a, b) => b.split('.').length - a.split('.').length).forEach(codigo => {
+        const padre = this.datosTabla.find((fila: any) => fila.codigo === codigo);
+        const hijos = this.datosTabla.filter((fila: any) => String(fila.codigo).split('.').slice(0, -1).join('.') === codigo);
+        if (!padre || !hijos.length) return;
+        const sumar = (campo: string) => this.redondearImporte(hijos.reduce((s: number, hijo: any) => s + this.valorNumerico(hijo[campo]), 0));
+        if (Math.abs(sumar('nuevoSaldo') - this.valorNumerico(padre.nuevoSaldo)) > 0.005) return;
+        padre.tipoDeCuenta = sumar('tipoDeCuenta');
+        padre.compartidoTipo = sumar('compartidoTipo');
+      });
+    }
     if (this.reporteActivo === 'situacion') {
       this.recalcularTotalesSituacionFinanciera(this.datosTabla);
     }
   }
 
   openDialogAjusteReporte() {
+    // Renovar las referencias seleccionadas después de reparar una vista antigua.
+    const seleccion = this.seleccionadosNewTable;
+    this.normalizarVistaEditable();
+    this.seleccionadosNewTable = seleccion.map((elegida: any) => this.datosTabla.find((fila: any) =>
+      fila.codigo === elegida.codigo && String(fila.seccion || '') === String(elegida.seccion || '')
+    )).filter(Boolean);
     const dialogRef = this.dialog.open(ModalTablaComponent, {
       panelClass: ['my-custom-dialog', 'account-adjustment-dialog'],
       width: 'min(920px, 94vw)',
