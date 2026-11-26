@@ -1,0 +1,111 @@
+// node scripts/verificar-saldo-anterior-chip.cjs informe-cgn.xls [balance-actual.txt]
+const fs = require('fs'), path = require('path'), vm = require('vm'), ts = require('typescript'), assert = require('assert/strict');
+const XLSX = require('xlsx-js-style');
+const raiz = path.resolve(__dirname, '../src/app/component/prueba');
+function cargar(nombre) {
+  const c = { exports: {}, TextDecoder, require: r => r.startsWith('.') ? cargar(path.relative(raiz, path.resolve(raiz, path.dirname(nombre), r + '.ts'))) : require(r) };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(raiz, nombre), 'utf8'), { compilerOptions: { module: 1, target: 9 } }).outputText, c);
+  return c.exports;
+}
+const { leerSaldoAnteriorChip, prepararAjusteSaldoAnteriorChip } = cargar('importar-saldo-chip.ts');
+const funciones = Object.assign({}, ...['fuente-balance.ts', 'importar-saldo-chip.ts', 'balance-historico.ts', 'importar-balance.ts'].map(cargar));
+const cerca = (a, b, texto) => assert(Math.abs(a - b) < .005, `${texto}: ${a} != ${b}`);
+const fila = (codigo, importe) => ({ codigo, nombre: codigo, saldoAnterior: importe, debito: 0, credito: 0, nuevoSaldo: importe, tipoDeCuenta: 0, compartidoTipo: importe });
+const registro = (codigo, importe) => ({ codigo, nombre: codigo, saldoFinal: importe });
+const simple = [fila('1', 1000), fila('1.1', 400), fila('1.1.05', 400), fila('1.2', 600)];
+const jerarquia = prepararAjusteSaldoAnteriorChip([registro('1', 1010), registro('1.1', 410), registro('1.1.05', 410)], simple);
+assert.equal(jerarquia.ajustes.find(f => f.codigo === '1').saldoAnterior, 1010, 'El padre se calcula desde el cambio del hijo');
+assert(jerarquia.revision.find(f => f.codigo === '1' && !f.propagada).motivo.includes('padre'));
+const parcial = prepararAjusteSaldoAnteriorChip([registro('1.1', 410), registro('1.1.05', 410)], simple);
+assert.equal(parcial.ajustes.find(f => f.codigo === '1').saldoAnterior, 1010, 'Propagar una sola vez ramas de un padre no incluido');
+for (const [delta, alerta] of [[1000, false], [-1000, false], [1000.01, true], [-1000.01, true], [1, false]]) {
+  assert.equal(prepararAjusteSaldoAnteriorChip([registro('1.1', 1000 + delta)], [fila('1.1', 1000)]).revision[0].revisar, alerta, `Umbral absoluto estricto ${delta}`);
+}
+const padreAcumulado = prepararAjusteSaldoAnteriorChip([registro('1.1.05', 1000), registro('1.2', 1200)], simple);
+assert(padreAcumulado.revision.find(f => f.codigo === '1').revisar, 'Advertir también si varias diferencias pequeñas superan 1000 en el padre');
+const cr = prepararAjusteSaldoAnteriorChip([registro('1.2.80', -12220888)], [fila('1.2.80', -12220887)]).ajustes[0];
+assert.equal(cr.nuevoSaldo, -12220888); assert.equal(cr.compartidoTipo, -12220888);
+assert.equal(prepararAjusteSaldoAnteriorChip([registro('9.9', 1)], simple).revision[0].motivo.includes('No existe'), true);
+assert.throws(() => leerSaldoAnteriorChip([[['CODIGO', 'SALDO FINAL(Pesos)'], ['1', null]]]), /inválido/);
+assert.throws(() => leerSaldoAnteriorChip([[['CODIGO', 'SALDO FINAL(Pesos)'], ['1', 0], ['1', 1]]]), /repetida/);
+const almacen = new Map(); let exportado, modo = 'cancelar', revisiones = 0;
+const entorno = { ...funciones, XLSX, TextDecoder, Subject: require('rxjs').Subject, console: { log() {} },
+  XLSXStyle: { ...XLSX, writeFile: libro => exportado = libro },
+  localStorage: { get length() { return almacen.size; }, key: i => [...almacen.keys()][i], getItem: k => almacen.get(k) || null, setItem: (k, v) => almacen.set(k, v), removeItem: k => almacen.delete(k) },
+  Swal: { showValidationMessage() {}, fire: async opciones => {
+    if (!opciones.preConfirm) return { isConfirmed: true };
+    assert(opciones.html.includes('Saldo anterior propuesto'));
+    if (modo === 'cancelar') return { isConfirmed: false };
+    const casilla = { checked: false }; entorno.document = { getElementById: () => casilla };
+    assert.equal(opciones.preConfirm(), false, 'Exigir confirmación de las diferencias grandes');
+    casilla.checked = true; assert.equal(opciones.preConfirm(), true);
+    revisiones++; return { isConfirmed: true };
+  } },
+};
+const src = ts.createSourceFile('prueba.component.ts', fs.readFileSync(path.join(raiz, 'prueba.component.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
+const clase = src.statements.find(ts.isClassDeclaration);
+const miembros = clase.members.filter(n => !ts.isConstructorDeclaration(n) && !(ts.canHaveDecorators(n) && ts.getDecorators(n)?.length)).map(n => n.getText(src)).join('\n');
+vm.runInNewContext(ts.transpile(`class Completo {${miembros}};globalThis.Completo=Completo;`, { target: 9 }), entorno);
+(async () => {
+  assert(process.argv[2], 'Indica el informe CGN de ejemplo.');
+  const bytes = fs.readFileSync(process.argv[2]), libro = XLSX.read(bytes, { type: 'buffer' });
+  const registros = leerSaldoAnteriorChip(libro.SheetNames.map(n => XLSX.utils.sheet_to_json(libro.Sheets[n], { header: 1, defval: null })));
+  assert.equal(registros.length, 504);
+  assert.equal(registros.find(f => f.codigo === '1').saldoFinal, 2649160148047);
+  assert.equal(registros.find(f => f.codigo === '1.2.80').saldoFinal, -12220888);
+  const c = new entorno.Completo(); c.mostrarReporteGenerado = () => {};
+  if (process.argv[3]) {
+    const contenido = new TextDecoder('windows-1252').decode(fs.readFileSync(process.argv[3]));
+    c.datosTabla = funciones.prepararDetalleHistorico(funciones.leerBalanceOficialTxt(contenido), c.modeloDeDatosContabilidad);
+    c.aplicarDistribucionAutomaticaInicial();
+    c.tablaInicialGuardada = funciones.agruparDetalleHistorico(c.datosTabla, c.modeloDeDatosSistemaContaduria);
+  } else {
+    c.tablaInicialGuardada = funciones.normalizarFuenteBalance(registros.map(r => fila(r.codigo, r.saldoFinal + 2000)));
+    c.modeloReporteChip = registros.map(r => ({ codigo: r.codigo }));
+  }
+  c.generarReporteChip();
+  const fuenteAntes = JSON.stringify(c.tablaInicialGuardada), manualAntes = JSON.stringify(c.ajustesManualesChip);
+  const proyeccion = prepararAjusteSaldoAnteriorChip(registros, c.datosReporteActual);
+  assert(proyeccion.revision.filter(r => !r.motivo).length > 100);
+  const evento = { target: { files: [{ name: path.basename(process.argv[2]), arrayBuffer: async () => Uint8Array.from(bytes).buffer }], value: 'archivo' } };
+  await c.cargarSaldoAnteriorChip(evento);
+  assert.equal(JSON.stringify(c.tablaInicialGuardada), fuenteAntes); assert.equal(JSON.stringify(c.ajustesManualesChip), manualAntes, 'Cancelar no aplica ajustes');
+  modo = 'confirmar'; await c.cargarSaldoAnteriorChip(evento);
+  assert.equal(revisiones, 1);
+  assert.equal(JSON.stringify(c.tablaInicialGuardada), fuenteAntes, 'Recalcular únicamente CHIP conserva la base de todos los otros informes');
+  for (const revision of proyeccion.revision.filter(f => !f.motivo)) {
+    const mostrada = c.datosReporteActual.find(f => f.codigo === revision.codigo);
+    cerca(mostrada.saldoAnterior, revision.reemplazo, 'Saldo anterior reemplazado');
+    cerca(mostrada.nuevoSaldo, revision.nuevoCalculado, 'Nuevo saldo recalculado solo en CHIP');
+    assert.equal(mostrada.saldoAnteriorImportadoChip, true);
+  }
+  const raizAntes = c.datosReporteActual.find(f => f.codigo === '1');
+  c.exportarLibroInstitucional();
+  const reabierto = XLSX.read(XLSX.write(exportado, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+  const descargada = XLSX.utils.sheet_to_json(reabierto.Sheets.Reporte, { header: 1 }).find(f => f[0] === '1');
+  cerca(descargada[2], proyeccion.ajustes.find(f => f.codigo === '1').saldoAnterior, 'Padre recalculado desde hijos en descarga CHIP');
+  const anteriorSnapshot = JSON.stringify(c.datosReporteActual.map(f => [f.codigo, f.saldoAnterior, f.nuevoSaldo, f.tipoDeCuenta, f.compartidoTipo]));
+  await c.cargarSaldoAnteriorChip(evento);
+  assert.equal(JSON.stringify(c.datosReporteActual.map(f => [f.codigo, f.saldoAnterior, f.nuevoSaldo, f.tipoDeCuenta, f.compartidoTipo])), anteriorSnapshot, 'Repetir el mismo archivo no vuelve a sumar las diferencias');
+  const recuperado = new entorno.Completo(); recuperado.restaurarProgreso();
+  assert.equal(recuperado.datosReporteActual.find(f => f.codigo === '1').saldoAnteriorImportadoChip, true);
+  cerca(recuperado.datosReporteActual.find(f => f.codigo === '1').nuevoSaldo, raizAntes.nuevoSaldo, 'Recuperar el cálculo local tras recargar');
+  assert.equal(JSON.stringify(recuperado.tablaInicialGuardada), fuenteAntes);
+  // Los recálculos posteriores del CHIP usan el saldo inicial importado,
+  // no regresan a la fuente global ni borran el ajuste del resto de padres.
+  recuperado.mostrarReporteGenerado = () => {};
+  const codigo12 = recuperado.datosReporteActual.find(f => f.codigo.startsWith('1.2.') && recuperado.puedeEditarDistribucion(f)).codigo;
+  const calculo12 = recuperado.baseRecalculoChip.find(f => f.codigo === codigo12);
+  const nuevo12 = Math.round((calculo12.nuevoSaldo + 1) * 100) / 100;
+  recuperado.aplicarEdicionChip([{ ...calculo12, debito: calculo12.debito + 1, nuevoSaldo: nuevo12,
+    tipoDeCuenta: calculo12.tipoDeCuenta, compartidoTipo: Math.round((nuevo12 - calculo12.tipoDeCuenta) * 100) / 100,
+    chipNoRecalcular: false }]);
+  cerca(recuperado.datosReporteActual.find(f => f.codigo === codigo12).saldoAnterior, registros.find(f => f.codigo === codigo12).saldoFinal, 'Conservar reemplazo al recalcular posteriormente');
+  cerca(recuperado.datosReporteActual.find(f => f.codigo === codigo12).nuevoSaldo, nuevo12, 'Recalcular contra la base propia de CHIP');
+  assert.equal(JSON.stringify(recuperado.tablaInicialGuardada), fuenteAntes, 'El recálculo posterior tampoco contamina otros informes');
+  c.mostrarInformacionOriginal();
+  assert.equal(JSON.stringify(c.tablaInicialGuardada), fuenteAntes);
+  const saldoOriginal = c.datosReporteActual.find(f => f.codigo === '1').saldoAnterior;
+  cerca(saldoOriginal, JSON.parse(fuenteAntes).find(f => f.codigo === '1').saldoAnterior, 'El original conserva su saldo anterior');
+  console.log(`OK: 504 códigos CGN, columna F, signos CR, revisión estricta >1000, padres sin duplicación, cancelación, idempotencia, persistencia, descarga y base contable intacta.`);
+})().catch(error => { console.error(error); process.exitCode = 1; });

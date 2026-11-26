@@ -47,7 +47,7 @@ const editar = (c, codigo, reporte = 'chip') => {
 const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjuste); c.aplicarEdicionChip(m.resultado); };
 (async () => {
   const c = crear();
-  assert(c.puedeEditarDistribucion(vista(c, '1.1')), 'Permitir editar padres CHIP');
+  assert(c.puedeEditarDistribucion(vista(c, '1.1')), 'Permitir una cuenta hija del reporte CHIP');
   assert(c.puedeEditarDistribucion(vista(c, '1.3')), 'Permitir cuentas cero/locales');
   c.establecerVisibilidadColumna('debito', false);
   const fuenteAntes = JSON.stringify(c.tablaInicialGuardada);
@@ -100,19 +100,20 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   assert.equal(restaurado.ajustesManualesChip['1.1'], undefined);
   const fuera = editar(restaurado, '1.2', 'original');
   assert.equal(fuera.esChip, false, 'No ofrecer la nueva modalidad en otras vistas');
-  // Un grupo puesto explícitamente en cero debe conservar ese cero al guardar.
+  // Las cuentas padre no se vuelven editables al aplicar filtros ni por API.
   const conHijos = crear();
   conHijos.tablaInicialGuardada = normalizacion.normalizarFuenteBalance([{ codigo: '1.1.01', saldoAnterior: 100, debito: 0, credito: 0, nuevoSaldo: 100, tipoDeCuenta: 100, compartidoTipo: 0 }]);
   conHijos.modeloReporteChip = conHijos.tablaInicialGuardada.map(f => ({ codigo: f.codigo })); conHijos.generarReporteChip();
-  conHijos.aplicarEdicionChip([{ ...base(conHijos, '1.1'), saldoAnterior: 0, debito: 0, credito: 0, nuevoSaldo: 0, tipoDeCuenta: 0, compartidoTipo: 0, chipNoRecalcular: false }]);
-  assert.equal(base(conHijos, '1.1').nuevoSaldo, 0, 'No restaurar automáticamente un grupo recalculado en cero');
+  assert.equal(conHijos.puedeEditarDistribucion(vista(conHijos, '1.1')), false);
+  assert.equal(conHijos.puedeEditarDistribucion(vista(conHijos, '1')), false);
+  assert.equal(conHijos.puedeEditarDistribucion(vista(conHijos, '1.1.01')), true);
+  conHijos.datosTabla = [vista(conHijos, '1.1')];
+  assert.equal(conHijos.puedeEditarDistribucion(conHijos.datosTabla[0]), false, 'El filtro no habilita al padre');
   const antesError = JSON.stringify(conHijos.tablaInicialGuardada);
-  assert.throws(() => conHijos.aplicarEdicionChip([{ ...base(conHijos, '1.1'), debito: NaN }]), /importes/);
-  assert.equal(JSON.stringify(conHijos.tablaInicialGuardada), antesError, 'Rechazar valores inválidos sin guardar parcialmente');
-  assert.throws(() => conHijos.aplicarEdicionChip([
-    { ...base(conHijos, '1.1'), chipNoRecalcular: false }, { ...base(conHijos, '1.1.01'), chipNoRecalcular: false },
-  ]), /padre/, 'No duplicar el efecto de recalcular padre e hijo juntos');
-  assert.equal(JSON.stringify(conHijos.tablaInicialGuardada), antesError);
+  for (const chipNoRecalcular of [true, false]) {
+    assert.throws(() => conHijos.aplicarEdicionChip([{ ...base(conHijos, '1.1'), chipNoRecalcular }]), /cuentas hijas/);
+  }
+  assert.equal(JSON.stringify(conHijos.tablaInicialGuardada), antesError, 'Rechazar sin modificar base');
   const credito = crear();
   credito.tablaInicialGuardada = normalizacion.normalizarFuenteBalance([{ codigo: '1.2.80.42.01', saldoAnterior: -100, debito: 0, credito: 0, nuevoSaldo: -100, tipoSaldoAnterior: 'CR', tipoSaldoNuevo: 'CR', tipoDeCuenta: 0, compartidoTipo: -100 }]);
   credito.modeloReporteChip = credito.tablaInicialGuardada.map(f => ({ codigo: f.codigo })); credito.generarReporteChip();
@@ -124,5 +125,5 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   assert.equal(vista(cero, '1.3').nuevoSaldo, 99); assert.equal(base(cero, '1.3').nuevoSaldo, 0);
   await restaurado.eliminarProgreso();
   assert.equal(Object.keys(restaurado.ajustesManualesChip).length, 0);
-  console.log('OK CHIP: campos independientes, padres y cero editables, recálculo con base previa, movimientos y padres, persistencia, exportación manual y borrado.');
+  console.log('OK CHIP: campos independientes, solo hijos editables (también cero), recálculo con base previa, movimientos y padres, persistencia, exportación manual y borrado.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
