@@ -29287,18 +29287,16 @@ export class PruebaComponent implements OnInit {
   generarReporteChip() {
     this.mostrarTabla = false;
     this.asegurarTablaInicial();
-    this.datosTabla = this.obtenerBaseCalculoChip();
-    let x: any = [];
-    this.modeloReporteChip.forEach((element) => {
-      let y = this.datosTabla.filter(
-        (codigo: any) => codigo.codigo == element.codigo.trim()
-      );
-      x.push(y[0]);
-    });
-    console.log(x);
-    const incluidos = new Set(x.filter(Boolean).map((fila: any) => fila.codigo));
-    x.push(...this.tablaInicialGuardada.filter((fila: any) => /^[89](?:\.|$)/.test(fila.codigo) && !incluidos.has(fila.codigo)));
-    this.datosTabla = x;
+    const fuente = this.obtenerBaseCalculoChip();
+    const catalogo = new Set(this.modeloReporteChip.map(fila => fila.codigo.trim()));
+    // El catálogo inicial puede quedar desactualizado. Incluir los niveles CHIP
+    // presentes en la fuente (clase, grupo, cuenta y subcuenta de seis dígitos).
+    // Los auxiliares de ocho dígitos siguen alimentando sus padres, sin exportarse.
+    this.datosTabla = fuente.filter(fila =>
+      catalogo.has(fila.codigo) ||
+      /^[1-7](?:\.\d(?:\.\d{2}){0,2})?$/.test(fila.codigo) ||
+      /^[89](?:\.|$)/.test(fila.codigo)
+    ).sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
     this.prepararVistaReporte('chip');
     this.mostrarTabla = true;
     this.consultarTabla();

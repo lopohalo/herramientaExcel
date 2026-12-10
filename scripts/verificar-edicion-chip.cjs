@@ -123,6 +123,49 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   const cero = crear();
   cero.aplicarEdicionChip([{ ...base(cero, '1.3'), saldoAnterior: 2, debito: 5, credito: 1, nuevoSaldo: 99, tipoDeCuenta: 8, compartidoTipo: 9, chipNoRecalcular: true }]);
   assert.equal(vista(cero, '1.3').nuevoSaldo, 99); assert.equal(base(cero, '1.3').nuevoSaldo, 0);
+  // Regresión: subcuentas ausentes del catálogo fijo deben aparecer en CHIP/XLSX.
+  const faltantes = ['4.4.28.02', '4.8.02.33', '5.1.11.06', '5.1.11.50', '5.1.11.59', '5.3.68.90', '7.3.14.04', '7.3.20.05'];
+  const completo = new Componente(); completo.mostrarReporteGenerado = () => {};
+  assert(faltantes.every(codigo => !completo.modeloReporteChip.some(f => f.codigo.trim() === codigo)), 'Reproducir omisiones del catálogo original');
+  completo.tablaInicialGuardada = normalizacion.normalizarFuenteBalance(faltantes.map((codigo, i) => ({
+    codigo: codigo + '.01', nombre: 'Prueba ' + codigo, saldoAnterior: 100 + i,
+    debito: 10, credito: 5, nuevoSaldo: 105 + i, tipoDeCuenta: 0, compartidoTipo: 105 + i,
+  })));
+  const fuenteAntesChip = JSON.stringify(completo.tablaInicialGuardada);
+  completo.generarReporteChip();
+  for (const codigo of faltantes) {
+    assert(vista(completo, codigo), codigo + ' debe estar en pantalla');
+    assert(completo.puedeEditarDistribucion(vista(completo, codigo)), codigo + ' es hija editable del nivel CHIP');
+    assert(!vista(completo, codigo + '.01'), 'No exportar auxiliar de ocho dígitos ' + codigo);
+  }
+  assert.equal(JSON.stringify(completo.tablaInicialGuardada), fuenteAntesChip, 'No alterar fuente contable');
+  completo.exportarLibroInstitucional();
+  const libroCompleto = XLSX.read(XLSX.write(exportado, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+  const reporteCompleto = XLSX.utils.sheet_to_json(libroCompleto.Sheets.Reporte, { header: 1 });
+  for (const codigo of faltantes) assert.equal(reporteCompleto.filter(f => f[0] === codigo).length, 1, codigo + ' aparece una sola vez en Reporte');
+  const vistaAntesChip = JSON.stringify(completo.datosReporteActual);
+  completo.generarReporteChip();
+  assert.equal(JSON.stringify(completo.datosReporteActual), vistaAntesChip, 'Regenerar no duplica ni altera importes');
+  console.log('OK: las ocho subcuentas omitidas aparecen en pantalla y en la hoja Reporte, sin auxiliares ni duplicados.');
+  if (process.argv[2]) {
+    const { leerBalanceOficialTxt } = cargar('importar-balance.ts');
+    const { prepararDetalleHistorico, agruparDetalleHistorico } = cargar('balance-historico.ts');
+    const real = new Componente(); real.mostrarReporteGenerado = () => {};
+    const txt = new TextDecoder('windows-1252').decode(fs.readFileSync(process.argv[2]));
+    real.tablaInicialGuardada = agruparDetalleHistorico(prepararDetalleHistorico(leerBalanceOficialTxt(txt), real.modeloDeDatosContabilidad), real.modeloDeDatosSistemaContaduria);
+    real.tablaInicialGuardada = normalizacion.normalizarFuenteBalance(real.tablaInicialGuardada);
+    const originalReal = JSON.stringify(real.tablaInicialGuardada);
+    real.generarReporteChip(); real.exportarLibroInstitucional();
+    const wbReal = XLSX.read(XLSX.write(exportado, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+    const filasReales = XLSX.utils.sheet_to_json(wbReal.Sheets.Reporte, { header: 1 });
+    for (const codigo of faltantes) {
+      assert(vista(real, codigo), codigo + ': presente desde TXT real');
+      assert.equal(filasReales.filter(f => f[0] === codigo).length, 1, codigo + ': exportado una vez desde TXT real');
+      assert.equal(vista(real, codigo).nuevoSaldo, real.tablaInicialGuardada.find(f => f.codigo === codigo).nuevoSaldo, codigo + ': conserva saldo');
+    }
+    assert.equal(JSON.stringify(real.tablaInicialGuardada), originalReal);
+    console.log('OK TXT real: ocho cuentas conservadas en pantalla y descarga, con sus saldos y sin modificar la fuente.');
+  }
   await restaurado.eliminarProgreso();
   assert.equal(Object.keys(restaurado.ajustesManualesChip).length, 0);
   console.log('OK CHIP: campos independientes, solo hijos editables (también cero), recálculo con base previa, movimientos y padres, persistencia, exportación manual y borrado.');
