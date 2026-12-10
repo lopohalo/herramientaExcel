@@ -43,6 +43,7 @@ export function leerSaldoAnteriorChip(hojas: any[][][]): SaldoAnteriorChipImport
 /** Proyección sobre una copia del CHIP visible; jamás modifica la fuente contable. */
 export function prepararAjusteSaldoAnteriorChip(registros: SaldoAnteriorChipImportado[], vista: any[]): {
   revision: RevisionSaldoAnteriorChip[]; ajustes: any[]; propagadas: string[];
+  diferenciasPadres: { codigo: string; archivo: number; calculado: number; diferencia: number }[];
 } {
   const campos = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
   const originales = new Map(vista.map(f => [String(f.codigo).trim(), f]));
@@ -50,8 +51,13 @@ export function prepararAjusteSaldoAnteriorChip(registros: SaldoAnteriorChipImpo
   const revision: RevisionSaldoAnteriorChip[] = [];
   registros.forEach(registro => {
     const actual = originales.get(registro.codigo);
-    const esPadre = !registro.codigo.includes('.') || vista.some(f => String(f.codigo).trim().startsWith(`${registro.codigo}.`)) ||
-      registros.some(f => f.codigo.startsWith(`${registro.codigo}.`));
+    // Las vistas antiguas de orden pueden conservar auxiliares de ocho dígitos.
+    // Su presencia no convierte la subcuenta CHIP de seis dígitos en un padre
+    // importable: el archivo CGN termina en ese nivel y debe poder ajustarlo.
+    const subcuentaOrden = /^[89]\.\d\.\d{2}\.\d{2}$/.test(registro.codigo);
+    const esPadre = !registro.codigo.includes('.') || (!subcuentaOrden &&
+      (vista.some(f => String(f.codigo).trim().startsWith(`${registro.codigo}.`)) ||
+       registros.some(f => f.codigo.startsWith(`${registro.codigo}.`))));
     if (!actual) {
       revision.push({ codigo: registro.codigo, nombre: registro.nombre, anterior: 0, reemplazo: registro.saldoFinal,
         diferencia: 0, nuevoAnterior: 0, nuevoCalculado: 0, revisar: false, padre: esPadre, motivo: esPadre ? 'Cuenta padre: se recalcula desde las cuentas hijas del CHIP' : 'No existe en el reporte CHIP actual; no se reemplaza' });
@@ -79,6 +85,9 @@ export function prepararAjusteSaldoAnteriorChip(registros: SaldoAnteriorChipImpo
         nueva.compartidoTipo = redondear(nuevoCalculado - corriente);
       }
     }
+    if (/^[89](?:\.|$)/.test(registro.codigo)) {
+      nueva.tipoDeCuenta = 0; nueva.compartidoTipo = 0;
+    }
     nuevas.set(registro.codigo, nueva);
     revision.push({ codigo: registro.codigo, nombre: actual.nombre || registro.nombre, anterior, reemplazo: registro.saldoFinal,
       diferencia, nuevoAnterior: Number(actual.nuevoSaldo || 0), nuevoCalculado,
@@ -105,5 +114,12 @@ export function prepararAjusteSaldoAnteriorChip(registros: SaldoAnteriorChipImpo
       diferencia, nuevoAnterior: Number(padre.nuevoSaldo || 0), nuevoCalculado: actualizado.nuevoSaldo,
       revisar: false, motivo: '', propagada: true });
   });
-  return { revision, ajustes: Array.from(nuevas.values()), propagadas };
+  // Contrastar los padres sin reemplazarlos ni exigir confirmaciones por ellos.
+  // Su redondeo en el archivo puede diferir de la suma de subcuentas ajustadas.
+  const diferenciasPadres = revision.filter(r => r.padre && originales.has(r.codigo)).flatMap(r => {
+    const calculado = redondear(Number((nuevas.get(r.codigo) || originales.get(r.codigo)).saldoAnterior || 0));
+    const diferencia = redondear(r.reemplazo - calculado);
+    return Math.abs(diferencia) > .005 ? [{ codigo: r.codigo, archivo: r.reemplazo, calculado, diferencia }] : [];
+  });
+  return { revision, ajustes: Array.from(nuevas.values()), propagadas, diferenciasPadres };
 }

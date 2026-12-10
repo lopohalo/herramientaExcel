@@ -27817,7 +27817,7 @@ export class PruebaComponent implements OnInit {
       this.asegurarTablaInicial();
       this.tablaInicialGuardada = normalizarFuenteBalance(this.tablaInicialGuardada);
       const fuente = new Map(this.obtenerBaseCalculoChip().map(fila => [fila.codigo, fila]));
-      normalizada = base.map((fila: any) => {
+      normalizada = base.filter((fila: any) => String(fila.codigo).replace(/\./g, '').length <= 6).map((fila: any) => {
         const codigo = String(fila.codigo).trim();
         const manual = this.ajustesManualesChip?.[codigo];
         return { ...fila, ...(fuente.get(codigo) || {}), ...(manual || {}), chipNoRecalcular: !!manual, saldoAnteriorImportadoChip: !!this.saldosAnterioresImportadosChip?.includes(codigo) };
@@ -29293,9 +29293,9 @@ export class PruebaComponent implements OnInit {
     // presentes en la fuente (clase, grupo, cuenta y subcuenta de seis dígitos).
     // Los auxiliares de ocho dígitos siguen alimentando sus padres, sin exportarse.
     this.datosTabla = fuente.filter(fila =>
-      catalogo.has(fila.codigo) ||
+      fila.codigo.replace(/\./g, '').length <= 6 && (catalogo.has(fila.codigo) ||
       /^[1-7](?:\.\d(?:\.\d{2}){0,2})?$/.test(fila.codigo) ||
-      /^[89](?:\.|$)/.test(fila.codigo)
+      /^[89](?:\.|$)/.test(fila.codigo))
     ).sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
     this.prepararVistaReporte('chip');
     this.mostrarTabla = true;
@@ -29837,9 +29837,10 @@ export class PruebaComponent implements OnInit {
         width: 1100, icon: grandes.length ? 'warning' : 'info',
         html: `<p>${escapar(archivo.name)} · ${registros.length} códigos leídos · ${aplicables.length} cuentas hijas coincidentes · ${propuesta.propagadas.length} padres recalculados.</p>
           <p>Saldo final del archivo → saldo anterior del CHIP. Se conserva débito y crédito, se recalcula el nuevo saldo y se ajusta la distribución de activos y pasivos en el componente de mayor valor absoluto.</p>
-          <p>Solo se reemplazan las cuentas hijas del último nivel CHIP. Los padres del archivo no se reemplazan: se recalculan desde sus hijos, sin duplicar ajustes. Los recálculos siguientes de CHIP conservarán este ajuste; la base de los otros informes permanece intacta. Los valores editados antes con No recalcular siguen separados y no se usan para calcular.</p>
+          <p>Solo se reemplazan las cuentas hijas del último nivel CHIP. En cuentas de orden se ajustan las subcuentas de seis dígitos. Sus auxiliares de ocho dígitos se conservan en la fuente contable, pero no se exportan en CHIP ni se reemplazan con este archivo. Los padres del archivo no se reemplazan: se recalculan desde sus hijos, sin duplicar ajustes. Los recálculos siguientes de CHIP conservarán este ajuste; la base de los otros informes permanece intacta. Los valores editados antes con No recalcular siguen separados y no se usan para calcular.</p>
           <p><strong>${grandes.length} cuentas hijas requieren revisión:</strong> diferencia absoluta mayor a $1.000 en saldo anterior o nuevo saldo. Las cuentas con exactamente $1.000 no superan el umbral.</p>
           <div style="max-height:340px;overflow:auto;text-align:left"><table style="width:100%;font-size:12px"><thead><tr><th>Cuenta</th><th>Saldo anterior en base CHIP</th><th>Saldo anterior propuesto</th><th>Diferencia</th><th>Nuevo saldo actual</th><th>Nuevo saldo recalculado</th></tr></thead><tbody>${filas.map(f => `<tr style="background:${f.revisar ? '#fff3d6' : 'transparent'}"><td>${escapar(f.codigo)} ${escapar(f.nombre)}${f.revisar ? ' · REVISAR' : ''}</td><td>${moneda(f.anterior)}</td><td>${moneda(f.reemplazo)}</td><td>${moneda(f.diferencia)}</td><td>${moneda(f.nuevoAnterior)}</td><td>${moneda(f.nuevoCalculado)}</td></tr>`).join('')}</tbody></table></div>
+          ${propuesta.diferenciasPadres.length ? `<details style="margin-top:12px;text-align:left"><summary>Comparación informativa de padres (${propuesta.diferenciasPadres.length})</summary><p>Estos padres no se reemplazan desde el archivo. Se conservan los valores calculados desde las hijas. Una diferencia puede requerir revisar cobertura, auxiliares o redondeos.</p>${propuesta.diferenciasPadres.map(f => `<p>${escapar(f.codigo)} · Saldo final del archivo: ${moneda(f.archivo)} · Saldo anterior calculado: ${moneda(f.calculado)} · Diferencia archivo − calculado: ${moneda(f.diferencia)}</p>`).join('')}</details>` : ''}
           ${sinCoincidencia.length ? `<details style="margin-top:12px;text-align:left"><summary>Cuentas hijas sin coincidencia (${sinCoincidencia.length})</summary>${sinCoincidencia.map(f => `<p>${escapar(f.codigo)}: ${escapar(f.motivo)}</p>`).join('')}</details>` : ''}
           ${grandes.length ? '<label style="display:block;margin-top:18px;text-align:left"><input id="confirmar-saldo-chip" type="checkbox"> Revisé las cuentas resaltadas y confirmo aplicar estas diferencias superiores a $1.000.</label>' : ''}
           <p>Se guardan los ajustes en la tabla y en la descarga CHIP. Puedes cancelar sin aplicar cambios.</p>`,

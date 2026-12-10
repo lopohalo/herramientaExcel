@@ -215,14 +215,16 @@ for (const tipo of ['original', 'chip']) {
   const c = componente(JSON.parse(JSON.stringify(cuentaDeterioroCruda)));
   c.reporteActivo = tipo;
   c.normalizarVistaEditable();
-  for (const codigo of [hojaDeterioro, '1.2.80.42', '1.2.80']) {
+  const hojaVisible = tipo === 'chip' ? '1.2.80.42' : hojaDeterioro;
+  if (tipo === 'chip') assert(!c.datosTabla.some(f => f.codigo.replace(/\./g, '').length > 6), 'CHIP termina en seis dígitos');
+  for (const codigo of [hojaVisible, '1.2.80.42', '1.2.80']) {
     const f = c.datosTabla.find(f => f.codigo === codigo);
     cerca(f.nuevoSaldo, -importeDeterioro, `${tipo}: CR y padre coherentes antes de editar`);
     cerca(f.compartidoTipo, -importeDeterioro, `${tipo}: NC firmado`);
   }
   const originalMonetario = JSON.parse(JSON.stringify(c.datosTabla));
   for (let vez = 0; vez < 20; vez++) {
-    const actual = c.datosTabla.find(f => f.codigo === hojaDeterioro);
+    const actual = c.datosTabla.find(f => f.codigo === hojaVisible);
     c.aplicarAjustesDirectosAlReporte([{ ...actual, tipoDeCuenta: vez % 2 === 0 ? -importeDeterioro : 0, compartidoTipo: vez % 2 === 0 ? 0 : -importeDeterioro }]);
     for (const codigo of ['1.2.80.42', '1.2.80']) {
       const padre = c.datosTabla.find(f => f.codigo === codigo);
@@ -239,11 +241,13 @@ for (const tipo of ['original', 'chip']) {
 for (const tipo of ['original', 'chip']) {
   const filtrado = componente(JSON.parse(JSON.stringify(cuentaDeterioroCruda)));
   filtrado.reporteActivo = tipo;
+  filtrado.datosTabla = normalizarFuenteBalance(filtrado.datosTabla);
   filtrado.datosReporteActual = filtrado.datosTabla;
-  filtrado.datosTabla = filtrado.datosTabla.filter(f => f.codigo === hojaDeterioro);
+  const hojaFiltrada = tipo === 'chip' ? '1.2.80.42' : hojaDeterioro;
+  filtrado.datosTabla = filtrado.datosTabla.filter(f => f.codigo === hojaFiltrada);
   filtrado.normalizarVistaEditable();
   assert.equal(filtrado.datosTabla.length, 1, 'Conservar la vista filtrada al normalizar');
-  assert(filtrado.datosReporteActual.some(f => f.codigo === '1.2.24.15.01'), 'Editar desde el filtro conserva las cuentas fuera de él');
+  assert(filtrado.datosReporteActual.some(f => f.codigo === (tipo === 'chip' ? '1.2.24.15' : '1.2.24.15.01')), 'Editar desde el filtro conserva las cuentas fuera de él');
   cerca(filtrado.datosTabla[0].nuevoSaldo, -importeDeterioro, 'Signo CR también en la vista filtrada');
 }
 // Persistencia antigua después del bug: distribución desfasada, aunque suma el saldo.

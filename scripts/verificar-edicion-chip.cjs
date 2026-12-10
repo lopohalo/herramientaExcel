@@ -115,10 +115,10 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   }
   assert.equal(JSON.stringify(conHijos.tablaInicialGuardada), antesError, 'Rechazar sin modificar base');
   const credito = crear();
-  credito.tablaInicialGuardada = normalizacion.normalizarFuenteBalance([{ codigo: '1.2.80.42.01', saldoAnterior: -100, debito: 0, credito: 0, nuevoSaldo: -100, tipoSaldoAnterior: 'CR', tipoSaldoNuevo: 'CR', tipoDeCuenta: 0, compartidoTipo: -100 }]);
+  credito.tablaInicialGuardada = normalizacion.normalizarFuenteBalance([{ codigo: '1.2.80.42', saldoAnterior: -100, debito: 0, credito: 0, nuevoSaldo: -100, tipoSaldoAnterior: 'CR', tipoSaldoNuevo: 'CR', tipoDeCuenta: 0, compartidoTipo: -100 }]);
   credito.modeloReporteChip = credito.tablaInicialGuardada.map(f => ({ codigo: f.codigo })); credito.generarReporteChip();
-  const cr = editar(credito, '1.2.80.42.01'); cr.debitos[0] = 5; cr.actualizarMovimientos(0); aplicar(credito, cr);
-  assert.equal(base(credito, '1.2.80.42.01').nuevoSaldo, -95, 'Conservar el signo CR al recalcular movimientos');
+  const cr = editar(credito, '1.2.80.42'); cr.debitos[0] = 5; cr.actualizarMovimientos(0); aplicar(credito, cr);
+  assert.equal(base(credito, '1.2.80.42').nuevoSaldo, -95, 'Conservar el signo CR al recalcular movimientos');
   assert.equal(base(credito, '1.2.80').nuevoSaldo, -95);
   const cero = crear();
   cero.aplicarEdicionChip([{ ...base(cero, '1.3'), saldoAnterior: 2, debito: 5, credito: 1, nuevoSaldo: 99, tipoDeCuenta: 8, compartidoTipo: 9, chipNoRecalcular: true }]);

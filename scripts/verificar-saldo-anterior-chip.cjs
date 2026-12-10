@@ -29,6 +29,16 @@ assert.equal(cr.nuevoSaldo, -12220888); assert.equal(cr.compartidoTipo, -1222088
 assert.equal(prepararAjusteSaldoAnteriorChip([registro('9.9', 1)], simple).revision[0].motivo.includes('No existe'), true);
 assert.throws(() => leerSaldoAnteriorChip([[['CODIGO', 'SALDO FINAL(Pesos)'], ['1', null]]]), /inválido/);
 assert.throws(() => leerSaldoAnteriorChip([[['CODIGO', 'SALDO FINAL(Pesos)'], ['1', 0], ['1', 1]]]), /repetida/);
+// Las subcuentas de orden son terminales CHIP aunque una vista antigua tenga auxiliares.
+const vistaOrden = [fila('9', 17890012410), fila('9.3', 17890012410), fila('9.3.90', 17890012410), fila('9.3.90.90', 17890012410), fila('9.3.90.90.01', 17890012410)];
+const ajusteOrden = prepararAjusteSaldoAnteriorChip([registro('9.3.90.90', 17890012412)], vistaOrden);
+for (const codigo of ['9', '9.3', '9.3.90', '9.3.90.90']) {
+  assert.equal(ajusteOrden.ajustes.find(f => f.codigo === codigo).saldoAnterior, 17890012412, codigo + ': sumar los dos pesos una sola vez');
+}
+assert(!ajusteOrden.ajustes.some(f => f.codigo === '9.3.90.90.01'), 'No reemplazar auxiliares de ocho dígitos');
+assert.equal(ajusteOrden.ajustes.find(f => f.codigo === '9.3.90.90').compartidoTipo, 0);
+const revisionPadres = prepararAjusteSaldoAnteriorChip([registro('9.3', 17890012413), registro('9.3.90.90', 17890012412)], vistaOrden);
+assert.equal(revisionPadres.diferenciasPadres.find(f => f.codigo === '9.3').diferencia, 1, 'Informar redondeos pendientes sin reemplazar padres');
 const almacen = new Map(); let exportado, modo = 'cancelar', revisiones = 0;
 const entorno = { ...funciones, XLSX, TextDecoder, Subject: require('rxjs').Subject, console: { log() {} },
   XLSXStyle: { ...XLSX, writeFile: libro => exportado = libro },
@@ -133,5 +143,29 @@ vm.runInNewContext(ts.transpile(`class Completo {${miembros}};globalThis.Complet
   assert.equal(JSON.stringify(c.tablaInicialGuardada), fuenteAntes);
   const saldoOriginal = c.datosReporteActual.find(f => f.codigo === '1').saldoAnterior;
   cerca(saldoOriginal, JSON.parse(fuenteAntes).find(f => f.codigo === '1').saldoAnterior, 'El original conserva su saldo anterior');
+  const orden = new entorno.Completo(); orden.mostrarReporteGenerado = () => {};
+  const registrosOrden = registros.filter(f => /^[89]\.\d\.\d{2}\.\d{2}$/.test(f.codigo));
+  assert.equal(registros.find(f => f.codigo === '9.3.90.90').saldoFinal, 17890012412, 'Saldo del archivo proporcionado');
+  orden.tablaInicialGuardada = funciones.normalizarFuenteBalance(registrosOrden.map(f => ({
+    ...fila(f.codigo + '.01', f.saldoFinal - Math.sign(f.saldoFinal) * 2), tipoDeCuenta: 0, compartidoTipo: 0,
+  })));
+  const fuenteOrdenAntes = JSON.stringify(orden.tablaInicialGuardada);
+  orden.generarReporteChip();
+  assert(orden.datosReporteActual.every(f => f.codigo.replace(/\./g, '').length <= 6), 'CHIP no muestra ocho dígitos');
+  entorno.reporteParaValidar = orden.datosReporteActual;
+  entorno.alertasEsperadas = 0;
+  await orden.cargarSaldoAnteriorChip(evento);
+  assert.equal(orden.datosReporteActual.find(f => f.codigo === '9.3.90.90').saldoAnterior, 17890012412, 'Importación real: aumentar dos pesos');
+  for (const f of registrosOrden) {
+    cerca(orden.datosReporteActual.find(a => a.codigo === f.codigo).saldoAnterior, f.saldoFinal, 'Orden ' + f.codigo);
+  }
+  orden.exportarLibroInstitucional();
+  const reporteOrden = XLSX.utils.sheet_to_json(exportado.Sheets.Reporte, { header: 1 });
+  assert.equal(reporteOrden.find(f => f[0] === '9.3.90.90')[2], 17890012412, 'Los dos pesos están en el Excel');
+  assert(!reporteOrden.some(f => typeof f[0] === 'string' && /^[89]\./.test(f[0]) && f[0].replace(/\./g, '').length > 6), 'No exportar auxiliares de orden');
+  assert.equal(JSON.stringify(orden.tablaInicialGuardada), fuenteOrdenAntes);
+  const ordenRestaurada = new entorno.Completo(); ordenRestaurada.restaurarProgreso();
+  assert.equal(ordenRestaurada.datosReporteActual.find(f => f.codigo === '9.3.90.90').saldoAnterior, 17890012412, 'Conservar los dos pesos al restaurar');
+  console.log('OK cuentas de orden: seis dígitos, ajuste de dos pesos, contrapartidas, descarga y persistencia sin cambiar fuente.');
   console.log(`OK: 504 códigos CGN, columna F, signos CR, revisión estricta >1000, padres sin duplicación, cancelación, idempotencia, persistencia, descarga y base contable intacta.`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
