@@ -27825,6 +27825,12 @@ export class PruebaComponent implements OnInit {
     } else return;
     this.datosReporteActual = normalizada;
     this.datosTabla = filtrada ? normalizada.filter(fila => visibles.has(fila.codigo)) : normalizada;
+    if (this.reporteActivo === 'chip') this.datosTabla = this.datosTabla.filter((fila: any) => this.filaChipConValores(fila));
+  }
+
+  private filaChipConValores(fila: any): boolean {
+    return ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo']
+      .some(campo => this.valorNumerico(fila[campo]) !== 0);
   }
 
   consultarTabla() {
@@ -28242,7 +28248,7 @@ export class PruebaComponent implements OnInit {
     const resultado = this.redondearImporte(ingresos - costosYGastos);
     const resultadoPatrimonio = saldo('3.1.10');
 
-    return [
+    const filas = [
       fila('4.2', 'VENTA DE BIENES', saldo('4.2'), 'Ingresos'),
       fila('4.3.05', 'SERVICIOS EDUCATIVOS', saldo('4.3.05'), 'Venta de servicios'),
       fila('4.3.11', 'ADMINISTRACION DEL SISTEMA DE SEGURIDAD SOCIAL EN SALUD', saldo('4.3.11'), 'Venta de servicios'),
@@ -28276,6 +28282,18 @@ export class PruebaComponent implements OnInit {
       fila('DIFERENCIA', 'DIFERENCIA ENTRE RESULTADO Y SU PRESENTACION', this.redondearImporte(resultado -
         this.valorNumerico(this.construirEstadoSituacionFinanciera().find(item => item.codigo === 'RESULTADO-PENDIENTE')?.nuevoSaldo)), 'Comprobacion', true),
     ];
+    // Desglose de presentación: los totales anteriores siguen leyendo la fuente,
+    // nunca la suma de filas padre + hijos del informe.
+    const codigosPresentes = new Set(filas.map(f => f.codigo));
+    const cuentas = normalizarFuenteBalance(fuente);
+    return filas.flatMap(padre => {
+      if (!/^[4-7]\.\d$/.test(padre.codigo)) return [padre];
+      const hijos = cuentas.filter(c => c.codigo.startsWith(padre.codigo + '.') &&
+        /^[4-7]\.\d\.\d{2}$/.test(c.codigo) && !codigosPresentes.has(c.codigo))
+        .sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }))
+        .map(c => ({ ...fila(c.codigo, c.nombre || c.codigo, saldo(c.codigo), padre.seccion), esDetalle: true, codigoPadre: padre.codigo }));
+      return padre.esTotal ? [...hijos, padre] : [padre, ...hijos];
+    });
   }
 
   crearHojaEstadoResultadosFinancieros(): any {
@@ -28414,7 +28432,7 @@ export class PruebaComponent implements OnInit {
       this.datosReporteActual.length > 0
         ? this.datosReporteActual
         : this.datosTabla
-    );
+    ).filter((fila: any) => this.reporteActivo !== 'chip' || this.filaChipConValores(fila));
 
     if (datosReporte.length === 0) {
       Swal.fire('Sin información', 'No hay datos para exportar.', 'info');
@@ -28946,11 +28964,29 @@ export class PruebaComponent implements OnInit {
       coincidencias.push(fila);
       basePorNombre.set(llave, coincidencias);
     });
+    const basePorCodigo = new Map(base.filter(f => /^[4-7]\.\d(?:\.\d{2})?$/.test(f.codigo || ''))
+      .map(f => [f.codigo, f]));
+    const codigos = new Set(actuales.map(f => f.codigo));
+    actuales = actuales.slice();
+    base.filter(f => /^[4-7]\.\d\.\d{2}$/.test(f.codigo || '') && !codigos.has(f.codigo)).forEach(f => {
+      const padre = f.codigo.split('.').slice(0, -1).join('.');
+      const indice = actuales.findIndex(a => a.codigo === padre);
+      if (indice < 0) return;
+      const detalle = { ...f, valor: 0, nuevoSaldo: 0, esTotal: false, esDetalle: true, codigoPadre: padre };
+      if (actuales[indice].esTotal) actuales.splice(indice, 0, detalle);
+      else {
+        let siguiente = indice + 1;
+        while (siguiente < actuales.length && String(actuales[siguiente].codigo).startsWith(padre + '.')) siguiente++;
+        actuales.splice(siguiente, 0, detalle);
+      }
+      codigos.add(f.codigo);
+    });
     const ocurrencias = new Map<string, number>();
     const filas = actuales.map((actual: any) => {
       const llave = clave(actual.nombre || actual.cuenta || actual.descripcion);
       const indice = ocurrencias.get(llave) || 0;
-      const historico = (basePorNombre.get(llave) || [])[indice] || {};
+      const cuentaContable = /^[4-7]\.\d(?:\.\d{2})?$/.test(actual.codigo || '');
+      const historico = cuentaContable && basePorCodigo.size ? (basePorCodigo.get(actual.codigo) || {}) : ((basePorNombre.get(llave) || [])[indice] || {});
       ocurrencias.set(llave, indice + 1);
       const valorActual = this.valorComparativo(actual.valor ?? actual.nuevoSaldo ?? actual.saldoActual ?? 0);
       const valorBase = this.valorComparativo(historico.nuevoSaldo ?? 0);
@@ -30137,6 +30173,7 @@ export class PruebaComponent implements OnInit {
   }
 
   private actualizarPaginacionTabla(ajustarPagina = true): void {
+    if (this.reporteActivo === 'chip') this.datosTabla = this.datosTabla.filter((fila: any) => this.filaChipConValores(fila));
     const termino = String(this.filterValue || '').trim().toLocaleLowerCase('es-CO');
     const datosVisibles = termino
       ? this.datosTabla.filter((fila: any) => {

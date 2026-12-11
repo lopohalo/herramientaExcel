@@ -129,6 +129,17 @@ function verificar(fuente, esperado, etiqueta) {
   for (const [codigo, valor] of [['TOTAL-I', sumaClase('4')], ['TOTAL-G', sumaClase('5')], ['TOTAL-CV', sumaClase('6')], ['TOTAL-CT', sumaClase('7')], ['RESULTADO', sumaClase('4') - sumaClase('5') - sumaClase('6') - sumaClase('7')]]) {
     cerca(resultados.find(f => f.codigo === codigo).valor, valor, `${etiqueta} suma independiente ${codigo}`);
   }
+  const fuenteNormalizada = normalizarFuenteBalance(fuente);
+  for (const detalle of fuenteNormalizada.filter(f => /^[4-7]\.\d\.\d{2}$/.test(f.codigo))) {
+    const padre = detalle.codigo.split('.').slice(0, -1).join('.');
+    if (!resultados.some(f => f.codigo === padre)) continue;
+    const cuentasDetalle = resultados.filter(f => f.codigo === detalle.codigo);
+    assert.equal(cuentasDetalle.length, 1, 'Sin duplicar cuatro dígitos ' + detalle.codigo);
+    cerca(cuentasDetalle[0].valor, detalle.nuevoSaldo, 'Detalle sin cambiar importe');
+    const filaInstitucional = institucionalResultados.find(f => String(f[1]).startsWith(detalle.codigo + ' '));
+    assert(filaInstitucional, 'Cuatro dígitos en institucional ' + detalle.codigo);
+    cerca(filaInstitucional[3], detalle.nuevoSaldo, 'Detalle institucional desde fuente');
+  }
   const excelResultados = releerHoja('Estado de resultados').slice(6);
   resultados.forEach((fila, i) => cerca(excelResultados[i][3], fila.valor, `${etiqueta} resultados ${fila.codigo}`));
   c.generarReporteGeneral();
@@ -198,6 +209,27 @@ for (const [clase, corriente, noCorriente, total] of [['1', 'TOTAL-AC', 'TOTAL-A
   esperadoEditado[total] = hojas.reduce((s, f) => s + f.nuevoSaldo, 0);
 }
 verificar(editado.datosTabla, esperadoEditado, '40 redistribuciones sucesivas');
+const fuenteDetalle = normalizarFuenteBalance([
+  { codigo: '4.4.01', nombre: 'CONCEPTO REPETIDO', nuevoSaldo: 100 },
+  { codigo: '4.4.02', nombre: 'CONCEPTO REPETIDO', nuevoSaldo: 200 },
+]);
+const detalleComparativo = componente(fuenteDetalle);
+const filasComparativas = detalleComparativo.construirEstadoResultadosFinancieros();
+const historicosDetalle = [
+  { codigo: '4.4.01', nombre: 'NOMBRE ANTERIOR', nuevoSaldo: 80 },
+  { codigo: '4.4.02', nombre: 'CONCEPTO REPETIDO', nuevoSaldo: 150 },
+  { codigo: '4.4.03', nombre: 'SOLO EN BASE', nuevoSaldo: 70 },
+];
+const hojaComparativa = detalleComparativo.crearHojaResultadosComparativa(filasComparativas, historicosDetalle, 'Septiembre 2026', 'Septiembre 2025');
+const celdasComparativas = XLSX.utils.sheet_to_json(hojaComparativa, { header: 1 });
+for (const [codigo, actual, anterior] of [['4.4.01', 100, 80], ['4.4.02', 200, 150], ['4.4.03', 0, 70]]) {
+  const fila = celdasComparativas.find(f => f[1] === codigo);
+  cerca(fila[2], actual, 'Comparativo cuatro dígitos actual');
+  cerca(fila[3], anterior, 'Cruzar histórico por código, no por nombre');
+  cerca(fila[4], actual - anterior, 'Variación correcta');
+}
+assert(!filasComparativas.some(f => f.codigo === '4.4.03'), 'La unión comparativa no modifica el resultado actual');
+console.log('OK desglose de cuatro dígitos, histórico exclusivo y comparación por código sin duplicar totales.');
 // Regresión de la captura: auxiliar CR positivo en pantalla y padres vacíos.
 const importeDeterioro = 12220888;
 const hojaDeterioro = '1.2.80.42.01';

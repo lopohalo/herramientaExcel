@@ -166,6 +166,22 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
     assert.equal(JSON.stringify(real.tablaInicialGuardada), originalReal);
     console.log('OK TXT real: ocho cuentas conservadas en pantalla y descarga, con sus saldos y sin modificar la fuente.');
   }
+  const ceros = crear();
+  assert(!ceros.datosTabla.some(f => f.codigo === '1.3'), 'Ocultar fila CHIP con todos sus importes cero');
+  assert(vista(ceros, '1.3'), 'Conservar cero en base completa para importaciones y futuras ediciones');
+  ceros.exportarLibroInstitucional();
+  assert(!XLSX.utils.sheet_to_json(exportado.Sheets.Reporte, { header: 1 }).some(f => f[0] === '1.3'), 'No exportar cuentas totalmente cero');
+  ceros.tablaInicialGuardada = normalizacion.normalizarFuenteBalance([
+    { codigo: '1.1', saldoAnterior: 0, debito: 50, credito: 50, nuevoSaldo: 0, tipoDeCuenta: 0, compartidoTipo: 0 },
+    { codigo: '1.2', saldoAnterior: -5, debito: 0, credito: 0, nuevoSaldo: -5, tipoDeCuenta: 0, compartidoTipo: -5 },
+    { codigo: '1.3', saldoAnterior: 0, debito: 0, credito: 0, nuevoSaldo: 0, tipoDeCuenta: 0, compartidoTipo: 0 },
+  ]);
+  ceros.generarReporteChip();
+  assert(ceros.datosTabla.some(f => f.codigo === '1.1'), 'Saldo cero con movimientos sí aparece');
+  assert(ceros.datosTabla.some(f => f.codigo === '1.2'), 'Importes negativos sí aparecen');
+  ceros.miFuncion('todos');
+  assert(!ceros.datosTabla.some(f => f.codigo === '1.3'), 'Quitar filtros no vuelve a mostrar cero');
+  console.log('OK CHIP: ocultar ceros en pantalla y descarga, conservando movimientos, negativos y base de trabajo.');
   await restaurado.eliminarProgreso();
   assert.equal(Object.keys(restaurado.ajustesManualesChip).length, 0);
   console.log('OK CHIP: campos independientes, solo hijos editables (también cero), recálculo con base previa, movimientos y padres, persistencia, exportación manual y borrado.');

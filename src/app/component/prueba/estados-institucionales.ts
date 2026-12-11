@@ -157,5 +157,33 @@ export function crearEstadosInstitucionales(fuente: any[], situacion: any[], res
   otros(59, valores2[59], valores2[15] + valores2[35] + valores2[46] + valores2[57]);
   otros(55, valores2[55], sumarFilas(51, 54)); otros(46, valores2[46], sumarFilas(39, 45));
   otros(35, valores2[35], valores2[26] + valores2[33]); otros(15, valores2[15], valores2[14]);
+  // Añadir únicamente presentación. No rehacer cálculos ni sumar estos detalles
+  // a los importes del formato institucional (que separa también UISALUD).
+  const normalizarNombre = (v: any) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  const buscarFila = (nombre: string, ultima = false): number => {
+    const filas = Object.keys(hoja2).filter(ref => /^B\d+$/.test(ref) && normalizarNombre(hoja2[ref].v) === normalizarNombre(nombre))
+      .map(ref => Number(ref.slice(1))).sort((a, b) => a - b);
+    return (ultima ? filas[filas.length - 1] : filas[0]) || 0;
+  };
+  const grupos: Array<[string, string, boolean?]> = [
+    ['4.2', 'VENTA DE BIENES'], ['4.3', 'VENTA DE SERVICIOS'], ['4.4', 'TRANSFERENCIAS Y SUBVENCIONES'],
+    ['4.8', 'OTROS INGRESOS'], ['5.1', 'GASTOS DE ADMINISTRACIÓN Y OPERACIÓN'],
+    ['5.3', 'DETERIORO, DEPRECIACIONES, AMORTIZACIONES Y PROVISIONES'], ['5.4', 'TRANSFERENCIAS Y SUBVENCIONES', true],
+    ['5.8', 'OTROS GASTOS'], ['6.2', 'COSTO DE VENTA DE BIENES'],
+    ['6.3', 'COSTO DE VENTA DE SERVICIOS'], ['7.2', 'SERVICIOS EDUCATIVOS', true],
+    ['7.3', 'SERVICIOS DE SALUD', true], ['7.9', 'COSTOS DE TRANSFORMACIÓN - OTROS SERVICIOS'],
+  ];
+  grupos.forEach(([grupo, nombre, ultima]) => {
+    const hijos: Array<[string, number]> = fuente.filter(c => c.codigo.startsWith(grupo + '.') && /^[4-7]\.\d\.\d{2}$/.test(c.codigo))
+      .sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }))
+      .map(c => [`${c.codigo} ${c.nombre || c.codigo} (detalle incluido en ${grupo})`, saldo(c.codigo)]);
+    if (!hijos.length) return;
+    let posicion = buscarFila(nombre, ultima);
+    if (posicion) insertar(hoja2, posicion + 1, hijos);
+    else {
+      posicion = grupo === '6.3' ? buscarFila('COSTO DE TRANSFORMACIÓN / PRESTACIÓN DE SERVICIOS') : buscarFila('TOTAL COSTOS Y GASTOS');
+      if (posicion) insertar(hoja2, posicion, [[`${grupo} ${nombre} (detalle informativo incluido en el total)`, saldo(grupo)], ...hijos]);
+    }
+  });
   return [hoja1, hoja2];
 }
