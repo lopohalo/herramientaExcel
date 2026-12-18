@@ -3,6 +3,9 @@
     <div><span class="eyebrow">Laboratorio documental</span><h1>Analizador de archivos PDF</h1><p>Selecciona un documento para inspeccionar localmente su estructura, páginas, recursos, seguridad y posibilidades de extracción.</p></div>
   </section>
 
+  <nav class="pdf-processes" aria-label="Procesos PDF"><button type="button" [class.selected]="!modoRenombrar" [attr.aria-pressed]="!modoRenombrar" (click)="modoRenombrar = false">Analizar PDF e inventarios</button><button type="button" [class.selected]="modoRenombrar" [attr.aria-pressed]="modoRenombrar" (click)="modoRenombrar = true"><mat-icon>drive_file_rename_outline</mat-icon>Renombrar PDF con Excel</button></nav>
+  <app-pdf-renamer [hidden]="!modoRenombrar"></app-pdf-renamer>
+  <div [hidden]="modoRenombrar">
   <section class="upload-card">
     <input #pdfInput id="pdf-file" type="file" accept="application/pdf,.pdf" multiple (change)="seleccionarArchivo($event)" />
     <input id="pdf-folder" type="file" webkitdirectory directory multiple (change)="seleccionarArchivo($event)" />
@@ -42,4 +45,5 @@
       </div>
     </mat-expansion-panel>
   </mat-accordion>
+  </div>
 </main>

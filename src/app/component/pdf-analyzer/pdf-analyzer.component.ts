@@ -20,6 +20,7 @@ interface PdfAnalysis {
   styleUrls: ['./pdf-analyzer.component.scss'],
 })
 export class PdfAnalyzerComponent {
+  modoRenombrar = false;
   analizando = false;
   error = '';
   resultados: PdfAnalysis[] = [];
