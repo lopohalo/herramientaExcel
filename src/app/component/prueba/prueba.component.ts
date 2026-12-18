@@ -28432,7 +28432,8 @@ export class PruebaComponent implements OnInit {
       this.datosReporteActual.length > 0
         ? this.datosReporteActual
         : this.datosTabla
-    ).filter((fila: any) => this.reporteActivo !== 'chip' || this.filaChipConValores(fila));
+    ).filter((fila: any) => this.reporteActivo !== 'chip' || this.filaChipConValores(fila))
+      .map((fila: any) => this.reporteActivo === 'chip' ? this.importesEnterosChip(fila) : fila);
 
     if (datosReporte.length === 0) {
       Swal.fire('Sin información', 'No hay datos para exportar.', 'info');
@@ -29204,6 +29205,32 @@ export class PruebaComponent implements OnInit {
       }
     }
     return hoja;
+  }
+
+  valorVisibleCuenta(fila: any, campo: string): any {
+    return this.reporteActivo === 'chip' ? this.importesEnterosChip(fila)[campo] : fila[campo];
+  }
+
+  /** Proyección en pesos: calcular el saldo desde los insumos ya redondeados.
+   * No altera fuente, ajustes ni precisión de los demás informes. */
+  private importesEnterosChip(fila: any): any {
+    const redondear = (v: any) => Math.sign(this.valorNumerico(v)) * Math.round(Math.abs(this.valorNumerico(v)));
+    const salida = { ...fila };
+    for (const campo of ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo']) salida[campo] = redondear(fila[campo]);
+    const codigo = String(fila.codigo || '').trim();
+    // Las ediciones manuales son valores independientes por decisión del usuario.
+    if (fila.chipNoRecalcular || this.ajustesManualesChip?.[codigo]) return salida;
+    const deudora = ['1', '5', '6', '7', '8'].includes(codigo.split('.')[0]);
+    salida.nuevoSaldo = salida.saldoAnterior + (deudora ? 1 : -1) * (salida.debito - salida.credito);
+    salida.tipoSaldoNuevo = salida.nuevoSaldo < 0 ? (deudora ? 'CR' : 'DB') : (deudora ? 'DB' : 'CR');
+    // Mantener el total distribuido si la cuenta ya tenía una distribución válida.
+    // Las cuentas de orden no se clasifican como corriente/no corriente.
+    const corriente = this.valorNumerico(fila.tipoDeCuenta), noCorriente = this.valorNumerico(fila.compartidoTipo);
+    if (!/^[89](?:\.|$)/.test(codigo) && Math.abs(corriente + noCorriente - this.valorNumerico(fila.nuevoSaldo)) < .005) {
+      if (Math.abs(corriente) > Math.abs(noCorriente)) salida.tipoDeCuenta = salida.nuevoSaldo - salida.compartidoTipo;
+      else salida.compartidoTipo = salida.nuevoSaldo - salida.tipoDeCuenta;
+    }
+    return salida;
   }
 
   /** Solo transforma las celdas de salida CHIP; conserva la fuente y su precisión. */

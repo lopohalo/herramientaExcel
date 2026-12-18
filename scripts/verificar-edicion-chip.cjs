@@ -182,6 +182,58 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   ceros.miFuncion('todos');
   assert(!ceros.datosTabla.some(f => f.codigo === '1.3'), 'Quitar filtros no vuelve a mostrar cero');
   console.log('OK CHIP: ocultar ceros en pantalla y descarga, conservando movimientos, negativos y base de trabajo.');
+  const redondeo = crear();
+  const activos = { codigo: '1', saldoAnterior: 2649160148047, debito: 848893598826.29,
+    credito: 780899055973.70, nuevoSaldo: 2717154690899.59,
+    tipoDeCuenta: 158981734997, compartidoTipo: 2558172955902.59 };
+  const activosAntes = JSON.stringify(activos);
+  const pesos = redondeo.importesEnterosChip(activos);
+  assert.equal(redondeo.valorVisibleCuenta(activos, 'nuevoSaldo'), 2717154690899, 'La tabla CHIP muestra el saldo calculado en pesos');
+  redondeo.reporteActivo = 'original';
+  assert.equal(redondeo.valorVisibleCuenta(activos, 'nuevoSaldo'), activos.nuevoSaldo, 'La tabla original conserva los centavos');
+  redondeo.reporteActivo = 'chip';
+  assert.equal(pesos.nuevoSaldo, 2717154690899, 'Un peso de la captura: saldo desde anterior + débito − crédito');
+  assert.equal(pesos.tipoDeCuenta + pesos.compartidoTipo, pesos.nuevoSaldo, 'Distribución cuadra con el saldo en pesos');
+  assert.equal(JSON.stringify(activos), activosAntes, 'No modificar los centavos de la base');
+  const acreedora = redondeo.importesEnterosChip({ codigo: '2.4', saldoAnterior: 100.49, debito: 1.25, credito: .11, nuevoSaldo: 99.35, tipoDeCuenta: 40, compartidoTipo: 59.35 });
+  assert.equal(acreedora.nuevoSaldo, 99, 'Naturaleza acreedora: anterior − débito + crédito');
+  const contra = redondeo.importesEnterosChip({ codigo: '8.9', saldoAnterior: -10.5, debito: .5, credito: 0, nuevoSaldo: -10, tipoDeCuenta: 0, compartidoTipo: 0 });
+  assert.equal(contra.nuevoSaldo, -10, 'Contrapartida con signo y mitades negativas');
+  assert.equal(contra.tipoDeCuenta + contra.compartidoTipo, 0, 'Cuentas de orden sin distribución');
+  const manualPesos = redondeo.importesEnterosChip({ ...activos, chipNoRecalcular: true, nuevoSaldo: 777.6 });
+  assert.equal(manualPesos.nuevoSaldo, 778, 'No recalcular conserva el saldo manual independiente');
+  if (process.argv[3]) {
+    const libroEntrada = XLSX.readFile(process.argv[3]);
+    const filasEntrada = XLSX.utils.sheet_to_json(libroEntrada.Sheets.Reporte, { header: 1 }).slice(5).filter(f => /^[1-9](?:\.|$)/.test(String(f[0])));
+    const reales = new Componente(); reales.mostrarReporteGenerado = () => {};
+    reales.reporteActivo = 'chip';
+    reales.datosReporteActual = filasEntrada.map(f => ({ codigo: f[0], nombre: f[1], saldoAnterior: f[2], debito: f[3], credito: f[4], nuevoSaldo: f[5], tipoSaldoAnterior: f[6], tipoSaldoNuevo: f[7], tipoDeCuenta: f[8], compartidoTipo: f[9] }));
+    const original = JSON.stringify(reales.datosReporteActual);
+    reales.exportarLibroInstitucional();
+    const salida = XLSX.read(XLSX.write(exportado, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+    for (const nombre of ['Reporte', 'Corriente', 'No corriente']) {
+      const filas = XLSX.utils.sheet_to_json(salida.Sheets[nombre], { header: 1 }).slice(5);
+      for (const f of filas) {
+        const deudora = ['1', '5', '6', '7', '8'].includes(String(f[0]).split('.')[0]);
+        assert.equal(f[5], f[2] + (deudora ? 1 : -1) * (f[3] - f[4]), nombre + ': operación exacta ' + f[0]);
+        if (/^[12](?:\.|$)/.test(f[0])) assert.equal(f[8] + f[9], f[5], nombre + ': distribución exacta ' + f[0]);
+      }
+    }
+    const filaUno = XLSX.utils.sheet_to_json(salida.Sheets.Reporte, { header: 1 }).find(f => f[0] === '1');
+    assert.equal(filaUno[5], 2717154690899);
+    const columnas = { saldoAnterior: 2, debito: 3, credito: 4, nuevoSaldo: 5, tipoSaldoNuevo: 7, tipoDeCuenta: 8, compartidoTipo: 9 };
+    const filasReporte = XLSX.utils.sheet_to_json(salida.Sheets.Reporte, { header: 1 }).slice(5);
+    for (const cuenta of reales.datosReporteActual) {
+      const exportada = filasReporte.find(f => f[0] === cuenta.codigo);
+      for (const [campo, columna] of Object.entries(columnas)) {
+        assert.equal(reales.valorVisibleCuenta(cuenta, campo), exportada[columna], 'Pantalla coincide con Excel: ' + cuenta.codigo + ' ' + campo);
+      }
+    }
+
+    assert.equal(JSON.stringify(reales.datosReporteActual), original);
+    console.log('OK archivo 17/12: operaciones exactas en Reporte, Corriente y No corriente; activos 2.717.154.690.899.');
+  }
+  console.log('OK redondeo CHIP: saldo desde insumos enteros, signos, distribución, manuales y fuente intacta.');
   await restaurado.eliminarProgreso();
   assert.equal(Object.keys(restaurado.ajustesManualesChip).length, 0);
   console.log('OK CHIP: campos independientes, solo hijos editables (también cero), recálculo con base previa, movimientos y padres, persistencia, exportación manual y borrado.');
