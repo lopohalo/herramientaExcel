@@ -10,7 +10,7 @@ function cargar(nombre) {
 const normalizacion = cargar('fuente-balance.ts');
 const almacen = new Map();
 let exportado;
-const entorno = { ...cargar('costos-chip.ts'), ...normalizacion, Subject: require('rxjs').Subject, localStorage: {
+const entorno = { ...cargar('traslados-chip.ts'), ...cargar('costos-chip.ts'), ...normalizacion, Subject: require('rxjs').Subject, localStorage: {
   get length() { return almacen.size; }, key: i => [...almacen.keys()][i], getItem: k => almacen.get(k) || null, setItem: (k, v) => almacen.set(k, v), removeItem: k => almacen.delete(k),
 }, console: { log() {} }, Swal: { fire: async () => ({ isConfirmed: true }) }, XLSXStyle: { ...XLSX, writeFile: libro => exportado = libro }, interpretarImportePegado: cargar('modall/importe-pegado.ts').interpretarImportePegado };
 function clase(nombre, identificador, conCampos) {
@@ -71,8 +71,10 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   n.debitos[0] = 50; n.actualizarMovimientos(0);
   assert.equal(n.nuevosSaldos[0], 250);
   aplicar(c, n);
-  assert.equal(base(c, '1').nuevoSaldo, 350, 'Recalcular 1.2 usa 1.1=100, no el 777 manual');
-  assert.equal(base(c, '1').debito, 50);
+  assert.equal(base(c, '1').nuevoSaldo, 300,  'Recalcular 1.2 usa 1.1=100, no el 777 manual');
+  assert.equal(base(c, '1').debito, 0);
+  assert.equal(vista(c, '1').nuevoSaldo, 350, 'Recalcular padres únicamente dentro del CHIP');
+  assert.equal(c.baseRecalculoChip.find(f=>f.codigo==='1').debito,50);
   assert.equal(vista(c, '1.1').nuevoSaldo, 777, 'La edición manual sigue visible');
   assert.equal(c.columnaVisible('debito'), false);
   c.exportarLibroInstitucional();
@@ -88,7 +90,7 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   restaurado.restaurarProgreso();
   assert.equal(vista(restaurado, '1.1').nuevoSaldo, 777, 'Recuperar manual tras cerrar y volver');
   assert.equal(base(restaurado, '1.1').nuevoSaldo, 100, 'Recuperar base anterior separada');
-  assert.equal(base(restaurado, '1').nuevoSaldo, 350);
+  assert.equal(base(restaurado, '1').nuevoSaldo, 300);
   const volver = editar(restaurado, '1.1');
   assert.equal(volver.noRecalcular[0], true);
   volver.noRecalcular[0] = false; volver.cambiarModoChip(0);
@@ -96,7 +98,7 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   assert.equal(volver.creditos[0], 0); assert.equal(volver.nuevosSaldos[0], 100);
   volver.creditos[0] = 10; volver.actualizarMovimientos(0); aplicar(restaurado, volver);
   assert.equal(vista(restaurado, '1.1').nuevoSaldo, 90);
-  assert.equal(base(restaurado, '1').nuevoSaldo, 340);
+  assert.equal(base(restaurado, '1').nuevoSaldo, 300);
   assert.equal(restaurado.ajustesManualesChip['1.1'], undefined);
   const fuera = editar(restaurado, '1.2', 'original');
   assert.equal(fuera.esChip, false, 'No ofrecer la nueva modalidad en otras vistas');
@@ -118,8 +120,9 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
   credito.tablaInicialGuardada = normalizacion.normalizarFuenteBalance([{ codigo: '1.2.80.42', saldoAnterior: -100, debito: 0, credito: 0, nuevoSaldo: -100, tipoSaldoAnterior: 'CR', tipoSaldoNuevo: 'CR', tipoDeCuenta: 0, compartidoTipo: -100 }]);
   credito.modeloReporteChip = credito.tablaInicialGuardada.map(f => ({ codigo: f.codigo })); credito.generarReporteChip();
   const cr = editar(credito, '1.2.80.42'); cr.debitos[0] = 5; cr.actualizarMovimientos(0); aplicar(credito, cr);
-  assert.equal(base(credito, '1.2.80.42').nuevoSaldo, -95, 'Conservar el signo CR al recalcular movimientos');
-  assert.equal(base(credito, '1.2.80').nuevoSaldo, -95);
+  assert.equal(vista(credito, '1.2.80.42').nuevoSaldo, -95, 'Conservar el signo CR al recalcular movimientos');
+  assert.equal(vista(credito, '1.2.80').nuevoSaldo, -95);
+  assert.equal(base(credito, '1.2.80.42').nuevoSaldo, -100);
   const cero = crear();
   cero.aplicarEdicionChip([{ ...base(cero, '1.3'), saldoAnterior: 2, debito: 5, credito: 1, nuevoSaldo: 99, tipoDeCuenta: 8, compartidoTipo: 9, chipNoRecalcular: true }]);
   assert.equal(vista(cero, '1.3').nuevoSaldo, 99); assert.equal(base(cero, '1.3').nuevoSaldo, 0);
@@ -166,6 +169,82 @@ const aplicar = (c, m) => { m.guardarAjustes(); assert(m.resultado, m.errorAjust
     assert.equal(JSON.stringify(real.tablaInicialGuardada), originalReal);
     console.log('OK TXT real: ocho cuentas conservadas en pantalla y descarga, con sus saldos y sin modificar la fuente.');
   }
+  if(process.env.CHIP_REVISION_XLSX){
+    const wb=XLSX.readFile(process.env.CHIP_REVISION_XLSX);
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets['Información original'],{header:1}).slice(5).filter(f=>/^[1-9](?:\.|$)/.test(String(f[0])));
+    const real=new Componente();real.mostrarReporteGenerado=()=>{};
+    real.tablaInicialGuardada=normalizacion.normalizarFuenteBalance(rows.map(f=>({codigo:String(f[0]),nombre:f[1],saldoAnterior:f[2],debito:f[3],credito:f[4],nuevoSaldo:f[5],tipoSaldoAnterior:f[6],tipoSaldoNuevo:f[7],tipoDeCuenta:f[8],compartidoTipo:f[9]})));
+    real.destinosLocalesChip={'2.4.36.01.01':'','2.4.90.07.01':'','5.1.02.06.01':'','5.1.11.65.91':''};
+    real.generarReporteChip();const antes=JSON.stringify(real.tablaInicialGuardada), prev=real.clonarDatos(real.datosReporteActual);
+    const locales=entorno.cuentasLocalesChip(real.tablaInicialGuardada);
+    for(const codigo of ['2.4.36.01.01','2.4.90.07.01','5.1.02.06.01','5.1.11.65.91'])assert(locales.some(f=>f.codigo===codigo),'Detectar local con movimientos aunque saldo final sea cero '+codigo);
+    real.destinosLocalesChip={};
+    real.generarReporteChip();
+    assert.equal(Object.keys(real.destinosLocalesChip).length,0,'Generar CHIP no aplica sugerencias automáticamente');
+    real.reasignarLocalesSeleccionadasChip([{origen:'2.4.36.01.01',destino:'2.4.36.15'}]);
+    assert.equal(Object.keys(real.destinosLocalesChip).length,1,'Aplicar solamente la selección');
+    assert.equal(vista(real,'2.4.90.90').debito,prev.find(f=>f.codigo==='2.4.90.90').debito,'No alterar local no seleccionada');
+    const asignadas=JSON.stringify(real.destinosLocalesChip);
+    assert.throws(()=>real.reasignarLocalesSeleccionadasChip([{origen:'2.4.90.07.01',destino:'2'}]),/cuenta hija/);
+    assert.equal(JSON.stringify(real.destinosLocalesChip),asignadas,'Destino inválido no guarda cambios');
+    real.reasignarLocalesSeleccionadasChip([{origen:'2.4.90.07.01',destino:'2.4.90.90'},{origen:'5.1.02.06.01',destino:'5.1.03.07'},{origen:'5.1.11.65.91',destino:'5.1.11.59'}]);
+    assert.equal(Object.keys(real.destinosLocalesChip).length,4,'Aplicar selección múltiple');
+    for(const [origen,destino] of Object.entries(real.destinosLocalesChip)){
+      assert(vista(real,destino).observacionReasignacionChip.includes(origen+' → '+destino));
+      const local=locales.find(f=>f.codigo===origen), previo=prev.find(f=>f.codigo===destino),actual=vista(real,destino);
+      for(const campo of ['saldoAnterior','debito','credito','nuevoSaldo','tipoDeCuenta','compartidoTipo'])assert(Math.abs(actual[campo]-(previo[campo]+local[campo]))<.005, destino+' traslado '+campo);
+    }
+    for(const [origen,destino] of Object.entries(real.destinosLocalesChip)){
+      assert(vista(real,destino).chipNoRecalcular,'Destino marcado sin recálculo');
+      const partes=destino.split('.');
+      for(let n=1;n<partes.length;n++){
+        const codigo=partes.slice(0,n).join('.');
+        for(const campo of ['saldoAnterior','debito','credito','nuevoSaldo','tipoDeCuenta','compartidoTipo'])assert.equal(vista(real,codigo)[campo],prev.find(f=>f.codigo===codigo)[campo],'NO recalcular padre '+codigo+' '+campo);
+      }
+      const local=locales.find(f=>f.codigo===origen);
+      assert.equal(real.obtenerBaseCalculoChip().find(f=>f.codigo===origen).debito,local.debito,'Conservar local original almacenada');
+    }
+    const fireAnterior=entorno.Swal.fire;let panelLocales;
+    entorno.Swal.fire=async opciones=>{panelLocales=opciones;return {isConfirmed:false};};
+    await real.mostrarLocalesChip();
+    assert(panelLocales.html.includes('SIN recalcular padres'));
+    assert(panelLocales.html.includes('Aplicado sin recalcular → 2.4.36.15'));
+    assert(panelLocales.html.includes('2.4.90.07.01'));
+    assert.equal(panelLocales.confirmButtonText,'Reasignar seleccionadas');
+    let validacion='';entorno.Swal.showValidationMessage=m=>validacion=m;
+    entorno.document={getElementById:()=>({checked:false,value:'__elegir__'})};
+    assert.equal(panelLocales.preConfirm(),false,'Exigir selección');assert(validacion.includes('Selecciona'));
+    entorno.document={getElementById:id=>id==='local-chip-seleccion-0'?{checked:true}:id==='local-chip-destino-0'?{value:'__elegir__'}:{checked:false}};
+    assert.equal(panelLocales.preConfirm(),false,'Exigir destino solo en filas seleccionadas');
+    entorno.document={getElementById:id=>id==='local-chip-seleccion-0'?{checked:true}:id==='local-chip-destino-0'?{value:'1.1.05.02'}:{checked:false}};
+    assert.equal(panelLocales.preConfirm().length,1,'Ignorar filas sin marcar');
+    entorno.Swal.fire=fireAnterior;
+    real.exportarLibroInstitucional();
+    const salidaLocal=XLSX.utils.sheet_to_json(exportado.Sheets.Reporte,{header:1});
+    const cabecera=salidaLocal.find(f=>f[0]==='Código');
+    const destinoExportado=salidaLocal.find(f=>f[0]==='2.4.36.15');
+    assert(destinoExportado[cabecera.indexOf('Observaciones de reasignación CHIP')].includes('Sin recalcular padres'));
+    assert.equal(destinoExportado[cabecera.indexOf('Débito')],Math.round(vista(real,'2.4.36.15').debito),'Destino incluido en descarga');
+    for(const codigo of ['2','5'])for(const campo of ['saldoAnterior','debito','credito','nuevoSaldo'])assert.equal(vista(real,codigo)[campo],prev.find(f=>f.codigo===codigo)[campo],'Totales de clase se conservan');
+    assert.equal(JSON.stringify(real.tablaInicialGuardada),antes,'Original intacto en cuatro traslados');
+    const unaVez=JSON.stringify(real.datosReporteActual);real.generarReporteChip();assert.equal(JSON.stringify(real.datosReporteActual),unaVez,'No duplicar al regenerar');
+    real.guardarProgreso();const recuperado=new Componente();recuperado.restaurarProgreso();recuperado.generarReporteChip();assert.equal(JSON.stringify(recuperado.destinosLocalesChip),JSON.stringify(real.destinosLocalesChip));
+    assert.equal(vista(recuperado,'2.4.36.15').debito,vista(real,'2.4.36.15').debito,'Recuperar destino y valores');
+    const finalAntes={...vista(real,'2.4.36.15')};
+    real.aplicarEdicionChip([{...finalAntes,debito:finalAntes.debito+1,credito:finalAntes.credito+1,chipNoRecalcular:true}]);
+    assert.equal(vista(real,'2.4.36.15').debito,finalAntes.debito+1,'Manual y reasignación se muestran una sola vez');
+    real.generarReporteChip();assert.equal(vista(real,'2.4.36.15').credito,finalAntes.credito+1);
+    assert.equal(JSON.stringify(real.tablaInicialGuardada),antes,'Edición posterior sigue aislada del original');
+    console.log('OK Excel contadora: cuatro locales detectadas y trasladadas, incluidos movimientos con saldo cero; totales intactos, sin duplicar y con persistencia.');
+  }
+  const originales = crear();
+  originales.aplicarEdicionChip([{...vista(originales,'1.2'),saldoAnterior:200,debito:50,credito:0,nuevoSaldo:250,tipoDeCuenta:250,compartidoTipo:0}]);
+  const nuevaFuente=originales.clonarDatos(originales.tablaInicialGuardada);
+  for(const f of nuevaFuente.filter(f=>['1','1.1'].includes(f.codigo))){f.saldoAnterior+=10;f.nuevoSaldo+=10;f.tipoDeCuenta+=10;}
+  originales.guardarFuenteOriginal(nuevaFuente);originales.generarReporteChip();
+  assert.equal(vista(originales,'1.1').nuevoSaldo,110,'Original actualizado llega a CHIP');
+  assert.equal(vista(originales,'1.2').nuevoSaldo,250,'Conservar ajuste exclusivo CHIP');
+  assert.equal(base(originales,'1.2').nuevoSaldo,200,'CHIP no altera original');
   const ceros = crear();
   assert(!ceros.datosTabla.some(f => f.codigo === '1.3'), 'Ocultar fila CHIP con todos sus importes cero');
   assert(vista(ceros, '1.3'), 'Conservar cero en base completa para importaciones y futuras ediciones');

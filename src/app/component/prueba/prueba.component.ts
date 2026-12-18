@@ -1,3 +1,4 @@
+import { sincronizarFuenteChip, cuentasLocalesChip, trasladarLocalesChip, resolverDestinosLocalesChip } from './traslados-chip';
 import { proyectarCostosChip } from './costos-chip';
 import { leerSaldoAnteriorChip, prepararAjusteSaldoAnteriorChip } from './importar-saldo-chip';
 import { leerArchivoCuentasOrden, integrarCuentasOrden, resumenCuentasOrden } from './cuentas-orden';
@@ -26358,6 +26359,7 @@ export class PruebaComponent implements OnInit {
       );
       this.displayedColumns = [...this.columnasReporteDisponibles];
       this.tablaInicialGuardada = [];
+      this.destinosLocalesChip = {};
       this.ajustesManualesChip = {};
       this.saldosAnterioresImportadosChip = [];
       this.baseRecalculoChip = [];
@@ -27817,10 +27819,17 @@ export class PruebaComponent implements OnInit {
       this.asegurarTablaInicial();
       this.tablaInicialGuardada = normalizarFuenteBalance(this.tablaInicialGuardada);
       const fuente = new Map(this.obtenerBaseCalculoChip().map(fila => [fila.codigo, fila]));
+      const sinTraslados = new Map(this.obtenerBaseCalculoChip(false).map(fila => [fila.codigo, fila]));
       normalizada = base.filter((fila: any) => String(fila.codigo).replace(/\./g, '').length <= 6).map((fila: any) => {
         const codigo = String(fila.codigo).trim();
-        const manual = this.ajustesManualesChip?.[codigo];
-        return { ...fila, ...(fuente.get(codigo) || {}), ...(manual || {}), chipNoRecalcular: !!manual, saldoAnteriorImportadoChip: !!this.saldosAnterioresImportadosChip?.includes(codigo) };
+        let manual = this.ajustesManualesChip?.[codigo];
+        if (manual && fuente.get(codigo)?.chipTrasladoLocal) {
+          manual = { ...manual };
+          ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'].forEach(c => {
+            manual![c] = this.redondearImporte(manual![c] + this.valorNumerico(fuente.get(codigo)?.[c]) - this.valorNumerico(sinTraslados.get(codigo)?.[c]));
+          });
+        }
+        return { ...fila, ...(fuente.get(codigo) || {}), ...(manual || {}), chipNoRecalcular: !!manual || !!fuente.get(codigo)?.chipTrasladoLocal, saldoAnteriorImportadoChip: !!this.saldosAnterioresImportadosChip?.includes(codigo) };
       });
     } else return;
     this.datosReporteActual = normalizada;
@@ -29149,6 +29158,8 @@ export class PruebaComponent implements OnInit {
 
   crearHojaContable(datos: any[], titulo: string): any {
     const encabezados = ['Código', 'Nombre de la cuenta', 'Saldo anterior', 'Débito', 'Crédito', 'Saldo actual', 'Tipo anterior', 'Tipo actual', 'Corriente', 'No corriente'];
+    const tieneObservaciones = datos.some(item => !!item.observacionReasignacionChip);
+    if (tieneObservaciones) encabezados.push('Observaciones de reasignación CHIP');
     const filas = datos.map((item: any) => [
       String(item.codigo ?? ''),
       String(item.nombre ?? ''),
@@ -29160,6 +29171,7 @@ export class PruebaComponent implements OnInit {
       item.tipoSaldoNuevo ?? '',
       this.valorNumerico(item.tipoDeCuenta),
       this.valorNumerico(item.compartidoTipo),
+      ...(tieneObservaciones ? [item.observacionReasignacionChip || ''] : []),
     ]);
     const contenido = [
       ['UNIVERSIDAD INDUSTRIAL DE SANTANDER'],
@@ -29177,7 +29189,8 @@ export class PruebaComponent implements OnInit {
     ];
     hoja['!cols'] = [{ wch: 18 }, { wch: 48 }, ...Array(4).fill({ wch: 21 }), { wch: 16 }, { wch: 16 }, { wch: 21 }, { wch: 21 }];
     hoja['!rows'] = contenido.map((_x: any, i: number) => ({ hpt: i === 0 ? 30 : i === 4 ? 28 : 20 }));
-    hoja['!autofilter'] = { ref: `A5:J${contenido.length}` };
+    if (tieneObservaciones) hoja['!cols'].push({ wch: 95 });
+    hoja['!autofilter'] = { ref: `A5:${tieneObservaciones ? 'K' : 'J'}${contenido.length}` };
     hoja['!freeze'] = { xSplit: 0, ySplit: 5, topLeftCell: 'A6' };
     hoja['A1'].s = this.estiloTituloInstitucional();
     hoja['A2'].s = { font: { bold: true, color: { rgb: '174A35' }, sz: 15 }, alignment: { horizontal: 'center' } };
@@ -29189,13 +29202,14 @@ export class PruebaComponent implements OnInit {
       const codigo = String(contenido[fila][0]);
       const nivel = Math.max(0, codigo.split('.').length - 1);
       const esPadre = nivel <= 2;
+      if (tieneObservaciones && contenido[fila][10]) hoja['!rows'][fila].hpt = 65;
       for (let col = 0; col < encabezados.length; col++) {
         const celda = hoja[XLSXStyle.utils.encode_cell({ r: fila, c: col })];
         if (!celda) continue;
         celda.s = {
           fill: { patternType: 'solid', fgColor: { rgb: esPadre ? 'E3F0E9' : fila % 2 === 0 ? 'F6F9F7' : 'FFFFFF' } },
           font: { bold: esPadre, color: { rgb: esPadre ? '174A35' : '283B32' }, sz: 10 },
-          alignment: { vertical: 'center', horizontal: [2,3,4,5,8,9].includes(col) ? 'right' : 'left', indent: col === 1 ? Math.min(nivel, 5) : 0 },
+          alignment: { vertical: 'center', horizontal: [2,3,4,5,8,9].includes(col) ? 'right' : 'left', wrapText: col === 10, indent: col === 1 ? Math.min(nivel, 5) : 0 },
           border: { bottom: { style: 'thin', color: { rgb: 'DCE6E0' } } },
         };
         if ([2,3,4,5,8,9].includes(col)) {
@@ -29339,12 +29353,61 @@ export class PruebaComponent implements OnInit {
   }
 
   avisosCostosChip: string[] = [];
+  destinosLocalesChip: { [codigo: string]: string } = {};
+  get localesPendientesChip(): number {
+    return cuentasLocalesChip(this.tablaInicialGuardada).filter(f => !this.destinosLocalesChip[f.codigo]).length;
+  }
 
-  private obtenerBaseCalculoChip(): any[] {
+  async mostrarLocalesChip(): Promise<void> {
+    const fuente = this.obtenerBaseCalculoChipSinTraslados();
+    const locales = cuentasLocalesChip(fuente);
+    if (!locales.length) { Swal.fire('Cuentas locales', 'No hay cuentas locales con importes para reasignar.', 'info'); return; }
+    const sugeridos = resolverDestinosLocalesChip(fuente, this.destinosLocalesChip);
+    const escapar = (v: any) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+    const importe = (v: any) => Number(v || 0).toLocaleString('es-CO', { minimumFractionDigits: 2 });
+    const receptores = fuente.filter(f => f.codigo.replace(/\./g, '').length <= 6 &&
+      !fuente.some(h => h.codigo.startsWith(f.codigo + '.') && h.codigo.replace(/\./g, '').length <= 6));
+    const opciones = (local: any) => receptores.filter(f => f.codigo.split('.')[0] === local.codigo.split('.')[0] && f.codigo !== local.codigo && !local.codigo.startsWith(f.codigo + '.'))
+      .map(f => `<option value="${escapar(f.codigo)}" ${sugeridos[local.codigo] === f.codigo ? 'selected' : ''}>${escapar(f.codigo)} — ${escapar(f.nombre)}</option>`).join('');
+    const respuesta = await Swal.fire({ title: 'Seleccionar cuentas locales para reasignar', width: 1200,
+      html: `<p>Marca las cuentas que quieras cambiar, elige sus destinos y pulsa «Reasignar seleccionadas». Los destinos sugeridos de la contadora NO se aplican hasta confirmar. SIN recalcular padres ni otros informes.</p><div style="max-height:440px;overflow:auto"><table style="width:100%;text-align:left;font-size:13px"><thead><tr><th>Seleccionar</th><th>Cuenta local</th><th>Saldo anterior</th><th>Débito</th><th>Crédito</th><th>Saldo final</th><th>Estado actual</th><th>Destino</th></tr></thead><tbody>${locales.map((f, i) => `<tr><td><input type="checkbox" id="local-chip-seleccion-${i}" aria-label="Seleccionar ${escapar(f.codigo)}"></td><td>${escapar(f.codigo)} ${escapar(f.nombre)}</td><td>${importe(f.saldoAnterior)}</td><td>${importe(f.debito)}</td><td>${importe(f.credito)}</td><td>${importe(f.nuevoSaldo)}</td><td>${this.destinosLocalesChip[f.codigo] ? `Aplicado sin recalcular → ${escapar(this.destinosLocalesChip[f.codigo])}` : 'Pendiente / conservada en origen'}</td><td><select id="local-chip-destino-${i}" aria-label="Destino de ${escapar(f.codigo)}" style="max-width:300px"><option value="__elegir__">Seleccionar destino</option><option value="">Mantener en origen / quitar reasignación</option>${opciones(f)}</select></td></tr>`).join('')}</tbody></table></div>`,
+      showCancelButton: true, confirmButtonText: 'Reasignar seleccionadas', cancelButtonText: 'Cerrar',
+      preConfirm: () => {
+        const seleccion = locales.flatMap((f, i) => (document.getElementById(`local-chip-seleccion-${i}`) as HTMLInputElement)?.checked
+          ? [{ origen: f.codigo, destino: (document.getElementById(`local-chip-destino-${i}`) as HTMLSelectElement)?.value }] : []);
+        if (!seleccion.length) { Swal.showValidationMessage('Selecciona al menos una cuenta local.'); return false; }
+        if (seleccion.some(f => f.destino === undefined || f.destino === '__elegir__')) { Swal.showValidationMessage('Elige el destino de cada cuenta seleccionada.'); return false; }
+        return seleccion;
+      } });
+    if (respuesta.isConfirmed && respuesta.value) {
+      try { this.reasignarLocalesSeleccionadasChip(respuesta.value); }
+      catch (error) { Swal.fire('Revisa los destinos', error instanceof Error ? error.message : 'No se aplicaron cambios.', 'error'); }
+    }
+  }
+
+  reasignarLocalesSeleccionadasChip(seleccion: { origen: string; destino: string }[]): void {
+    if (this.reporteActivo !== 'chip') throw new Error('Las reasignaciones solo están disponibles en CHIP.');
+    const fuente = this.obtenerBaseCalculoChipSinTraslados();
+    const locales = new Set(cuentasLocalesChip(fuente).map(f => f.codigo));
+    if (!seleccion.length || seleccion.some(f => !locales.has(f.origen) || typeof f.destino !== 'string')) throw new Error('Selecciona cuentas locales y destinos válidos.');
+    const destinos = { ...this.destinosLocalesChip };
+    seleccion.forEach(f => destinos[f.origen] = f.destino);
+    trasladarLocalesChip(fuente, destinos); // Validar todo antes de guardar.
+    this.destinosLocalesChip = destinos;
+    this.generarReporteChip();
+  }
+
+  private obtenerBaseCalculoChipSinTraslados(): any[] {
     const proyeccion = proyectarCostosChip(this.baseRecalculoChip?.length ? this.baseRecalculoChip : this.tablaInicialGuardada);
     this.avisosCostosChip = proyeccion.avisos;
+    return proyeccion.cuentas;
+  }
+
+  private obtenerBaseCalculoChip(aplicarTraslados = true): any[] {
+    const base = this.obtenerBaseCalculoChipSinTraslados();
+    const cuentas = aplicarTraslados ? trasladarLocalesChip(base, this.destinosLocalesChip) : base;
     const nombres = new Map((this.modeloDeDatosSistemaContaduria || []).map(f => [String(f.codigo).trim(), f.nombre]));
-    return proyeccion.cuentas.map(f => ({ ...f, nombre: f.nombre || nombres.get(f.codigo) || f.codigo }));
+    return cuentas.map(f => ({ ...f, nombre: f.nombre || nombres.get(f.codigo) || f.codigo }));
   }
 
   generarReporteChip() {
@@ -29370,10 +29433,10 @@ export class PruebaComponent implements OnInit {
     Swal.fire({
       icon: 'success',
       title: 'Reporte generado',
-      text: `${nombreReporte} se generó correctamente.`,
+      text: nombreReporte === 'Reporte CHIP' && this.localesPendientesChip ? `${nombreReporte} generado. Hay ${this.localesPendientesChip} cuentas locales con importes: usa «Mostrar cuentas locales» para indicar dónde deben reportarse.` : `${nombreReporte} se generó correctamente.`,
       confirmButtonText: 'Ver reporte',
       confirmButtonColor: '#177447',
-      timer: 2600,
+      timer: nombreReporte === 'Reporte CHIP' && this.localesPendientesChip ? undefined : 2600,
       timerProgressBar: true,
     });
   }
@@ -29396,6 +29459,7 @@ export class PruebaComponent implements OnInit {
 
   guardarFuenteOriginal(datos: any[] = this.tablaInicialGuardada): void {
     const copia = normalizarFuenteBalance(datos);
+    this.baseRecalculoChip = sincronizarFuenteChip(this.tablaInicialGuardada, copia, this.baseRecalculoChip);
     this.tablaInicialGuardada = copia;
     localStorage.setItem('reporteFuenteOriginal', JSON.stringify(copia));
 
@@ -29530,6 +29594,7 @@ export class PruebaComponent implements OnInit {
         vista: this.datosTabla,
         reporte: this.reporteActivo || 'original',
         columnas: this.preferenciasColumnas,
+        destinosLocalesChip: this.destinosLocalesChip || {},
         ajustesManualesChip: this.ajustesManualesChip || {},
         saldosAnterioresImportadosChip: this.saldosAnterioresImportadosChip || [],
         baseRecalculoChip: this.baseRecalculoChip || [],
@@ -29548,6 +29613,7 @@ export class PruebaComponent implements OnInit {
       if (!Array.isArray(fuente) || !fuente.length) return;
       this.tablaInicialGuardada = normalizarFuenteBalance(fuente);
       this.preferenciasColumnas = guardado?.columnas || {};
+      this.destinosLocalesChip = Object.fromEntries(Object.entries(guardado?.destinosLocalesChip || {}).filter(([codigo, destino]) => typeof destino === 'string' && this.tablaInicialGuardada.some(f => f.codigo === codigo)).map(([codigo, destino]) => [codigo, String(destino)]));
       const camposChip = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
       this.ajustesManualesChip = {};
       Object.entries(guardado?.ajustesManualesChip || {}).forEach(([codigo, valores]: [string, any]) => {
@@ -29592,6 +29658,7 @@ export class PruebaComponent implements OnInit {
     this.datosReporteActual = [];
     this.tablaInicialGuardada = [];
     this.reporteChipGuardado = [];
+    this.destinosLocalesChip = {};
     this.ajustesManualesChip = {};
     this.saldosAnterioresImportadosChip = [];
     this.baseRecalculoChip = [];
@@ -29881,7 +29948,7 @@ export class PruebaComponent implements OnInit {
       if (!/\.xlsx?$/i.test(archivo.name)) throw new Error('Selecciona el informe CHIP anterior en Excel (.xls o .xlsx).');
       this.normalizarVistaEditable();
       const vista = this.clonarDatos(this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla);
-      const fuenteCalculo = this.clonarDatos(this.obtenerBaseCalculoChip());
+      const fuenteCalculo = this.clonarDatos(this.obtenerBaseCalculoChip(false));
       const instantanea = JSON.stringify({ vista, fuente: fuenteCalculo });
       const mapaBase = new Map(fuenteCalculo.map((f: any) => [f.codigo, f]));
       const vistaBase = vista.map((f: any) => ({ ...f, ...(mapaBase.get(f.codigo) || {}) }));
@@ -29917,7 +29984,7 @@ export class PruebaComponent implements OnInit {
         },
       });
       if (!confirmado.isConfirmed) return;
-      if (this.reporteActivo !== 'chip' || instantanea !== JSON.stringify({ vista: this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla, fuente: this.obtenerBaseCalculoChip() })) throw new Error('El reporte cambió durante la revisión. Vuelve a cargar el archivo para revisar los valores actuales.');
+      if (this.reporteActivo !== 'chip' || instantanea !== JSON.stringify({ vista: this.datosReporteActual.length ? this.datosReporteActual : this.datosTabla, fuente: this.obtenerBaseCalculoChip(false) })) throw new Error('El reporte cambió durante la revisión. Vuelve a cargar el archivo para revisar los valores actuales.');
       const campos = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
       const manuales = { ...this.ajustesManualesChip };
       propuesta.ajustes.forEach(fila => {
@@ -29950,7 +30017,8 @@ export class PruebaComponent implements OnInit {
   aplicarEdicionChip(resultados: any[]): void {
     if (this.reporteActivo !== 'chip') throw new Error('Esta modalidad solo está disponible en el reporte CHIP.');
     this.asegurarTablaInicial();
-    const fuente = normalizarFuenteBalance(this.obtenerBaseCalculoChip());
+    const fuente = normalizarFuenteBalance(this.obtenerBaseCalculoChip(false));
+    const vistaConTraslados = new Map(this.obtenerBaseCalculoChip().map(f => [f.codigo, f]));
     const campos = ['saldoAnterior', 'debito', 'credito', 'nuevoSaldo', 'tipoDeCuenta', 'compartidoTipo'];
     const calculados: any[] = [];
     const manuales = { ...this.ajustesManualesChip };
@@ -29959,6 +30027,10 @@ export class PruebaComponent implements OnInit {
       const base = fuente.find(f => f.codigo === codigo);
       if (!this.puedeEditarDistribucion({ codigo })) throw new Error(`${codigo}: solo se pueden editar las cuentas hijas del último nivel CHIP; los padres se recalculan desde ellas.`);
       if (!base || !campos.every(c => typeof ajuste[c] === 'number' && Number.isFinite(ajuste[c]))) throw new Error(`Revisa los importes de ${codigo}.`);
+      // Guardar sin la adición local, que se presenta una sola vez al generar CHIP.
+      const visible = vistaConTraslados.get(codigo);
+      ajuste = { ...ajuste };
+      campos.forEach(c => ajuste[c] = this.redondearImporte(ajuste[c] - (this.valorNumerico(visible?.[c]) - this.valorNumerico(base[c]))));
       if (ajuste.chipNoRecalcular === true) {
         manuales[codigo] = Object.fromEntries(campos.map(c => [c, ajuste[c]]));
       } else {
@@ -29979,8 +30051,7 @@ export class PruebaComponent implements OnInit {
       this.datosTabla = this.clonarDatos(fuente);
       this.aplicarAjustesDirectosAlReporte(calculados);
       this.datosTabla.forEach((f: any) => { if (calculados.some(a => a.codigo === f.codigo)) { f.costoGeneradoChip = false; f.chipCuentaCostoEditada = true; } });
-      if (this.baseRecalculoChip?.length || fuente.some(f => /^7(?:\.|$)/.test(f.codigo))) this.baseRecalculoChip = normalizarFuenteBalance(this.datosTabla);
-      else this.guardarFuenteOriginal(this.datosTabla);
+      this.baseRecalculoChip = normalizarFuenteBalance(this.datosTabla);
     }
     this.ajustesManualesChip = manuales;
     this.saldosAnterioresImportadosChip = (this.saldosAnterioresImportadosChip || []).filter(codigo => !resultados.some(f => f.codigo === codigo));

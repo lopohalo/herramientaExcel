@@ -8,7 +8,7 @@ function cargar(nombre) {
   return c.exports;
 }
 const { leerSaldoAnteriorChip, prepararAjusteSaldoAnteriorChip } = cargar('importar-saldo-chip.ts');
-const funciones = Object.assign({}, ...['costos-chip.ts', 'fuente-balance.ts', 'importar-saldo-chip.ts', 'balance-historico.ts', 'importar-balance.ts'].map(cargar));
+const funciones = Object.assign({}, ...['traslados-chip.ts', 'costos-chip.ts', 'fuente-balance.ts', 'importar-saldo-chip.ts', 'balance-historico.ts', 'importar-balance.ts'].map(cargar));
 const cerca = (a, b, texto) => assert(Math.abs(a - b) < .005, `${texto}: ${a} != ${b}`);
 const fila = (codigo, importe) => ({ codigo, nombre: codigo, saldoAnterior: importe, debito: 0, credito: 0, nuevoSaldo: importe, tipoDeCuenta: 0, compartidoTipo: importe });
 const registro = (codigo, importe) => ({ codigo, nombre: codigo, saldoFinal: importe });
